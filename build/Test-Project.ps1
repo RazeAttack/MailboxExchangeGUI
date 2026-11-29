@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Prüft das Projekt: Quellen zusammengesetzt, Kodierung, Syntax, PSScriptAnalyzer, Version.
+    Prüft das Projekt: Quellen zusammengesetzt, Kodierung, Syntax, Version, Modul, PSScriptAnalyzer.
 
 .DESCRIPTION
     Wird lokal und in GitHub Actions (CI + Release) verwendet.
@@ -9,11 +9,13 @@
 .EXAMPLE
     .\build\Test-Project.ps1
     .\build\Test-Project.ps1 -Analyzer
-    .\build\Test-Project.ps1 -Analyzer -ExpectedVersion 4.0.0
+    .\build\Test-Project.ps1 -Analyzer -ExpectedVersion 5.0.0
+    .\build\Test-Project.ps1 -SkipModule
 #>
 param(
     [switch]$Analyzer,
-    [string]$ExpectedVersion
+    [string]$ExpectedVersion,
+    [switch]$SkipModule
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +33,7 @@ function Write-Result([bool]$Ok, [string]$Text) {
 Write-Result ($LASTEXITCODE -eq 0) 'Get-UserMailboxAccess.ps1 ist aus src\ zusammengesetzt'
 
 # 2. Kodierung: alle .ps1 UTF-8 mit genau einer BOM
-$AllPs1 = @(Get-ChildItem -Path $Root -Filter '*.ps1' -File -Recurse | Where-Object { $_.FullName -notmatch '\\\.git\\' })
+$AllPs1 = @(Get-ChildItem -Path $Root -Filter '*.ps1' -File -Recurse | Where-Object { $_.FullName -notmatch '\\(\.git|out)\\' })
 foreach ($F in $AllPs1) {
     $B      = [System.IO.File]::ReadAllBytes($F.FullName)
     $HasBom = $B.Length -ge 3 -and $B[0] -eq 0xEF -and $B[1] -eq 0xBB -and $B[2] -eq 0xBF
@@ -61,13 +63,26 @@ if ($M.Success) {
     }
 }
 
-# 5. PSScriptAnalyzer (nur Fehler brechen ab, Warnungen werden gezählt)
+# 5. Modul bauen und prüfen (Manifest, Syntax, Import - Import nur mit ExchangeOnlineManagement)
+if (-not $SkipModule) {
+    $ModOut = Join-Path ([System.IO.Path]::GetTempPath()) 'MailboxAccess-Test'
+    try {
+        & (Join-Path $PSScriptRoot 'Build-Module.ps1') -OutDir $ModOut -Test | Out-Host
+        Write-Result $true 'Modul MailboxAccess gebaut und geprüft'
+    } catch {
+        Write-Result $false "Modul MailboxAccess: $($_.Exception.Message)"
+    }
+}
+
+# 6. PSScriptAnalyzer (nur Fehler brechen ab, Warnungen werden gezählt)
 if ($Analyzer) {
     if (-not (Get-Module PSScriptAnalyzer -ListAvailable)) {
         Write-Result $false 'PSScriptAnalyzer ist nicht installiert (Install-Module PSScriptAnalyzer -Scope CurrentUser)'
     } else {
         Import-Module PSScriptAnalyzer
-        $Targets = @($Main, (Join-Path $Root 'Build-MailboxAccessExe.ps1')) + @(Get-ChildItem (Join-Path $Root 'build') -Filter '*.ps1' | ForEach-Object FullName)
+        $Targets = @($Main, (Join-Path $Root 'Build-MailboxAccessExe.ps1')) +
+                   @(Get-ChildItem (Join-Path $Root 'build') -Filter '*.ps1' | ForEach-Object FullName) +
+                   @(Get-ChildItem (Join-Path $Root 'src\module') -Filter '*.ps1' | ForEach-Object FullName)
         foreach ($T in $Targets) {
             $Res  = @(Invoke-ScriptAnalyzer -Path $T -Severity Error, Warning, ParseError)
             $Errs = @($Res | Where-Object { [string]$_.Severity -in 'Error', 'ParseError' })

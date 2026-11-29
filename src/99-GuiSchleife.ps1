@@ -56,7 +56,7 @@ while (-not $Sync.Closed) {
             }
             'Query' {
                 $Sw  = [System.Diagnostics.Stopwatch]::StartNew()
-                $Res = @(Get-MailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
+                $Res = @(Find-UserMailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
                 $Sync.Results    = $Res
                 $Sync.ResultUser = $Cmd.User
                 $Sync.ResultVersion++
@@ -66,7 +66,7 @@ while (-not $Sync.Closed) {
                 $D = Update-CacheDelta -OnProgress $SyncProgress
                 $Sync.MailboxList = Get-MailboxPickList
                 if ($Cmd.User) {
-                    $Res = @(Get-MailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
+                    $Res = @(Find-UserMailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
                     $Sync.Results    = $Res
                     $Sync.ResultUser = $Cmd.User
                     $Sync.ResultVersion++
@@ -79,7 +79,7 @@ while (-not $Sync.Closed) {
             }
             'LiveCheck' {
                 $Live = Update-CacheLive -Addresses $Cmd.Mailboxes -IncludeSharedRooms -OnProgress $SyncProgress
-                $Res  = @(Get-MailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
+                $Res  = @(Find-UserMailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
                 $Sync.Results    = $Res
                 $Sync.ResultUser = $Cmd.User
                 $Sync.ResultVersion++
@@ -127,7 +127,7 @@ while (-not $Sync.Closed) {
                 $Sync.ReportFailed = $FailCount -gt 0
                 $Sync.ReportTitle  = 'Ergebnis: Gruppen'
                 $Sync.ReportVersion++
-                $Res = @(Get-MailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
+                $Res = @(Find-UserMailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
                 $Sync.Results    = $Res
                 $Sync.ResultUser = $Cmd.User
                 $Sync.ResultVersion++
@@ -169,7 +169,7 @@ while (-not $Sync.Closed) {
                 $Sync.ReportTitle  = if ($Cmd.PSObject.Properties['Title'] -and $Cmd.Title) { [string]$Cmd.Title } else { 'Ergebnis: Rechte erteilen' }
                 $Sync.ReportVersion++
 
-                $Res = @(Get-MailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
+                $Res = @(Find-UserMailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
                 $Opt = if ($Cmd.PSObject.Properties['Options'] -and $Cmd.Options) { $Cmd.Options } else { @{} }
                 $Res = @(Merge-ChangeIntoResults -Results $Res -Report $Rep -Mode 'Grant' -Items $Cmd.Items -Options $Opt)
                 $Sync.Results    = $Res
@@ -179,6 +179,23 @@ while (-not $Sync.Closed) {
                 $Sync.RecheckAddrs = @($Cmd.Items | ForEach-Object { [string]$_.Adresse })
                 $Sync.RecheckVersion++
                 $Sync.StatusText = "Erteilt: $OkCount, Fehler: $FailCount - Liste aktualisiert (Nachprüfung in 45 s)"
+            }
+            'Offboard' {
+                $O = Invoke-Offboarding -User $Cmd.User -FullCheck:([bool]$Cmd.FullCheck) -RemoveCloudGroups:([bool]$Cmd.RemoveCloudGroups) `
+                                        -Folder $Cmd.Folder -Admin $Sync.ConnUpn -OnProgress $SyncProgress
+                $FailItems = @($O.Report | Where-Object { -not $_.Ok }).Count + @($O.GroupReport | Where-Object { -not $_.Ok }).Count
+                $Sync.ReportText   = Format-OffboardReport $O
+                $Sync.ReportFailed = $FailItems -gt 0
+                $Sync.ReportTitle  = "Ergebnis: Offboarding $($Cmd.User)"
+                $Sync.ReportVersion++
+                $Sync.Results    = @($O.Remaining)
+                $Sync.ResultUser = $Cmd.User
+                $Sync.ResultVersion++
+                $Sync.RecheckUser  = $Cmd.User
+                $Sync.RecheckAddrs = @($O.Items | ForEach-Object { [string]$_.Adresse })
+                $Sync.RecheckVersion++
+                $Sync.MailboxList  = Get-MailboxPickList
+                $Sync.StatusText = "Offboarding $($Cmd.User): $(@($O.Report).Count) direkte Rechte bearbeitet, $FailItems Fehler, verbleibend: $(@($O.Remaining).Count)"
             }
             'Remove' {
                 $Rep       = @(Remove-UserMailboxAccess -User $Cmd.User -Items $Cmd.Items -Admin $Sync.ConnUpn -OnProgress $SyncProgress)
@@ -200,7 +217,7 @@ while (-not $Sync.Closed) {
                 $Sync.ReportVersion++
 
                 # Liste neu laden
-                $Res = @(Get-MailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
+                $Res = @(Find-UserMailboxAccess -User $Cmd.User -OnProgress $SyncProgress)
                 $Res = @(Merge-ChangeIntoResults -Results $Res -Report $Rep -Mode 'Remove' -Items $Cmd.Items)
                 $Sync.Results    = $Res
                 $Sync.ResultUser = $Cmd.User
@@ -226,6 +243,8 @@ while (-not $Sync.Closed) {
         $Sync.Percent     = 0
         $Sync.CacheInfo   = Get-CacheInfo
         $Sync.CacheStale  = Test-CacheStale
+        $Sync.FullDue     = Test-FullSyncDue
+        $Sync.UserGroups  = @($script:LastGroupInfo | Where-Object { $_ })
         $Sync.CacheHasRooms = Test-CacheHasRooms
         $Sync.HasCache    = [bool]$script:Cache
         $Sync.HasCalendar = [bool]($script:Cache -and $script:Cache.HasCalendar)

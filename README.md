@@ -31,8 +31,16 @@ PowerShell-Tool mit GUI, das anzeigt, **auf welche Postfächer ein Benutzer in E
 
 ## Download
 
-Fertige EXE: **[Releases](https://github.com/RazeAttack/MailboxExchangeGUI/releases/latest)** → `MailboxAccess.exe`
-(Prüfsummen in `SHA256SUMS.txt`). Das Tool zeigt in der Statusleiste an, wenn eine neuere Version verfügbar ist.
+Drei Wege, alle mit derselben Oberfläche:
+
+| Variante | Installation | Start |
+|---|---|---|
+| **PowerShell-Modul** (empfohlen) | `Install-Module MailboxAccess -Scope CurrentUser` | `Start-MailboxAccessGui` oder Desktop-Verknüpfung mit Icon (`New-MailboxAccessShortcut`) |
+| **Programm** (EXE mit Icon) | [Releases](https://github.com/RazeAttack/MailboxExchangeGUI/releases/latest) → `MailboxAccess.exe` | Doppelklick |
+| **Einzelnes Skript** | [Releases](https://github.com/RazeAttack/MailboxExchangeGUI/releases/latest) → `Get-UserMailboxAccess.ps1` | `.\Get-UserMailboxAccess.ps1` |
+
+Prüfsummen in `SHA256SUMS.txt`. Ohne PowerShell Gallery: `MailboxAccess-Module.zip` aus dem Release nach
+`%USERPROFILE%\Documents\WindowsPowerShell\Modules\` entpacken. Das Tool zeigt in der Statusleiste an, wenn eine neuere Version verfügbar ist.
 
 ### Code signing policy
 
@@ -48,7 +56,7 @@ Rollen, Ablauf, Datenschutz und Deinstallation: **[Code signing policy](CODE_SIG
 MailboxAccess/
 ├── Get-UserMailboxAccess.ps1    # Hauptskript (GUI + Konsole) – wird aus src\ zusammengesetzt
 ├── Build-MailboxAccessExe.ps1   # Baut MailboxAccess.exe (Starter mit eingebettetem Skript)
-├── src/                         # Quellcode, aufgeteilt nach Bereichen
+├── src/                         # Quellcode, aufgeteilt nach Bereichen (eine Codebasis für Skript, EXE und Modul)
 │   ├── 00-Header.ps1            #   Hilfe, Parameter, Diagnose, Modulprüfung
 │   ├── 10-Allgemein.ps1         #   Verbindung, Hilfsfunktionen
 │   ├── 20-Cache.ps1             #   Cache aufbauen / laden / live prüfen
@@ -63,14 +71,18 @@ MailboxAccess/
 │   ├── 90-Start.ps1             #   Start / Konsolenmodus
 │   ├── 91-GuiZustand.ps1        #   gemeinsamer Zustand GUI <-> Arbeits-Thread
 │   ├── 92-GuiOberflaeche.ps1    #   WinForms-Oberfläche (eigener Thread)
-│   └── 99-GuiSchleife.ps1       #   Arbeitsschleife (Exchange-Aufrufe)
+│   ├── 99-GuiSchleife.ps1       #   Arbeitsschleife (Exchange-Aufrufe)
+│   └── module/                  #   nur für das Modul
+│       ├── 00-ModulKopf.ps1     #     Modul-Initialisierung, Standardwerte
+│       └── 90-Oeffentlich.ps1   #     öffentliche Befehle (Get-MailboxAccess, Remove-MailboxAccess ...)
 ├── build/
 │   ├── Merge-Source.ps1         # src\*.ps1 -> Get-UserMailboxAccess.ps1
+│   ├── Build-Module.ps1         # src\ -> out\MailboxAccess\ (Modul + Manifest)
 │   ├── New-Release.ps1          # Version hochsetzen, CHANGELOG, Commit, Tag
-│   └── Test-Project.ps1         # Prüfungen (Syntax, BOM, Analyzer, Version)
+│   └── Test-Project.ps1         # Prüfungen (Syntax, BOM, Modul, Analyzer, Version)
 ├── .github/workflows/
 │   ├── ci.yml                   # Prüfung bei jedem Push
-│   └── release.yml              # Tag v*.*.* -> EXE bauen + GitHub-Release
+│   └── release.yml              # Tag v*.*.* -> EXE + Modul bauen, GitHub-Release, PowerShell Gallery
 ├── docs/screenshots/            # Bilder für die README
 ├── mailbox.ico                  # Icon für die EXE (16–256 px)
 ├── .signpath/artifact-configuration.xml  # Vorlage für die SignPath-Artefaktkonfiguration
@@ -124,7 +136,7 @@ MailboxAccess/
 | Extras → Tenant-Gesamtreport | Alle Postfachrechte + Weiterleitungen als HTML-Report und CSV |
 | Postfach-Zugriff...     | Wer hat Zugriff auf ein Postfach? Eigenes Fenster mit Export – auch per Doppelklick in der Liste |
 | Rechte kopieren...      | Onboarding „wie Kollege“: direkte Rechte des abgefragten Benutzers auf einen neuen Benutzer übertragen |
-| Offboarding...          | Alle direkten Rechte des abgefragten Benutzers entfernen, vorher Nachweis-CSV |
+| Offboarding...          | Live-Prüfung (optional vollständig), alle direkten Rechte entfernen, Cloud-Gruppen optional verlassen, Skript für AD-Gruppen, Restzugriff anzeigen – mit Nachweis-CSV (siehe [Offboarding](#offboarding-und-gruppen)) |
 | Protokoll anzeigen      | Änderungsprotokoll (`aenderungen.log`) mit Filter |
 | ▾ neben Benutzer        | Zuletzt abgefragte Benutzer; Benutzerfeld mit Autovervollständigung |
 | Rechte erteilen...      | Postfächer suchen/auswählen und Vollzugriff, Senden als, Senden im Auftrag von erteilen – bei Raum-/Geräte-Postfächern zusätzlich Kalenderberechtigung und Buchungsstellvertreter |
@@ -134,7 +146,7 @@ MailboxAccess/
 | Filter                  | Live-Suche über alle Spalten                                           |
 | Dropdown                | Nach Berechtigungsart filtern                                          |
 | Jedes Postfach nur einmal | Eine Zeile pro Postfach, Rechte zusammengefasst (z. B. `FullAccess, SendAs`). Haken raus = Detailansicht, eine Zeile pro Berechtigung |
-| Rechte über Gruppen anzeigen | Standard: aus = nur direkte Rechte. Haken rein = auch Rechte über Gruppen (z. B. GRP-Admin) |
+| Rechte über Gruppen anzeigen | Standard: aus = nur direkte Rechte. Haken rein = auch Rechte über Gruppen, verschachtelt (z. B. `Gruppe: GRP-Admin (AD, über GRP-IT)`) |
 | Rechte entfernen...     | Entfernt direkte FullAccess/SendAs/SendOnBehalf-Rechte des Benutzers auf den markierten Postfächern (mit Vorschau + Bestätigung) |
 | Rechtsklick             | Rechte entfernen, Adresse(n) kopieren                                  |
 | CSV exportieren         | Exportiert die aktuell gefilterte Ansicht (`;`-getrennt, UTF-8)        |
@@ -162,7 +174,8 @@ Ausgabe gruppiert und farbig nach Berechtigungsart, mit Zusammenfassung.
 | `-NoGui`             | switch | –                                               | Ausgabe in der Konsole statt GUI                     |
 | `-IncludeCalendar`   | switch | –                                               | Kalenderrechte im Cache                              |
 | `-RebuildCache`      | switch | –                                               | Cache beim Start neu aufbauen                        |
-| `-MaxCacheAgeHours`  | int    | `1`                                             | Ab diesem Alter gilt der Cache als veraltet (GUI fragt beim Start nach Neuaufbau) |
+| `-MaxCacheAgeHours`  | int    | `1`                                             | Ab diesem Alter gilt der Cache als veraltet (GUI fragt beim Start nach Delta oder Neuaufbau) |
+| `-MaxFullAgeDays`    | int    | `7`                                             | Ab diesem Alter des letzten **Komplettaufbaus** ist ein Vollabgleich Pflicht – Delta-Updates setzen diesen Zähler nicht zurück |
 | `-ExportPath`        | string | –                                               | CSV-Export (nur mit `-NoGui`)                        |
 | `-CachePath`         | string | `%LOCALAPPDATA%\EXOMailboxAccess\cache.xml`     | Speicherort des Caches                               |
 | `-DeltaUpdate`       | switch | –                                               | Konsole: Cache vor der Abfrage per Audit-Log aktualisieren |
@@ -228,26 +241,86 @@ Warum nicht direkt mit PS2EXE kompilieren?
 # 1. Code in src\ ändern
 # 2. Zusammensetzen + prüfen
 .\build\Merge-Source.ps1
-.\build\Test-Project.ps1              # Syntax, BOM, Quellen
+.\build\Test-Project.ps1              # Syntax, BOM, Quellen, Modul
 .\build\Test-Project.ps1 -Analyzer    # zusätzlich PSScriptAnalyzer (Install-Module PSScriptAnalyzer -Scope CurrentUser)
 # 3. Testen
 powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit -File .\Get-UserMailboxAccess.ps1
+# 4. Modul testen
+.\build\Build-Module.ps1 -Test
+Import-Module .\out\MailboxAccess -Force; Start-MailboxAccessGui
 ```
 
 **GitHub Actions**
 
 | Workflow | Auslöser | Ablauf |
 |---|---|---|
-| `ci.yml` | Push auf `main`, Pull Request | Prüft unter Windows PowerShell 5.1: Quellen zusammengesetzt, UTF-8-BOM, Syntax, PSScriptAnalyzer (Fehler brechen ab) |
-| `release.yml` | Tag `v*` | Prüfungen + Version im Skript = Tag → EXE bauen → GitHub-Release mit `MailboxAccess.exe`, Skript und `SHA256SUMS.txt`; Release-Notes aus `CHANGELOG.md` |
+| `ci.yml` | Push auf `main`, Pull Request | Prüft unter Windows PowerShell 5.1: Quellen zusammengesetzt, UTF-8-BOM, Syntax, Modul (Manifest + Import), PSScriptAnalyzer (Fehler brechen ab) |
+| `release.yml` | Tag `v*` | Prüfungen + Version im Skript = Tag → EXE (optional SignPath-signiert) und Modul bauen → GitHub-Release mit `MailboxAccess.exe`, Skript, `MailboxAccess-Module.zip` und `SHA256SUMS.txt` → PowerShell Gallery, wenn das Secret `PSGALLERY_API_KEY` gesetzt ist |
 
 **Release veröffentlichen**
 
 ```powershell
 # $script:AppVersion in src\00-Header.ps1 und CHANGELOG.md anpassen, committen, dann:
-git tag v4.0.0
-git push origin v4.0.0
+git tag v5.0.0
+git push origin v5.0.0
 ```
+
+---
+
+## PowerShell-Modul
+
+```powershell
+Install-Module MailboxAccess -Scope CurrentUser     # installiert ExchangeOnlineManagement automatisch mit
+New-MailboxAccessShortcut                          # Desktop-Verknüpfung mit Icon (startet ohne Konsolenfenster)
+Start-MailboxAccessGui                             # Oberfläche direkt starten
+```
+
+| Befehl | Funktion |
+|---|---|
+| `Start-MailboxAccessGui` | Oberfläche starten (`-User`, `-IncludeCalendar`, `-RebuildCache`, `-NoUpdateCheck`) |
+| `Get-MailboxAccess -User <UPN>` | Auf welche Postfächer hat der Benutzer Zugriff? Pipeline-fähig, `-Live` liest die betroffenen Postfächer vorher live nach |
+| `Get-MailboxAccessor -Mailbox <Adresse>` | Wer hat Zugriff auf das Postfach? |
+| `Copy-MailboxAccess -From <Vorlage> -To <Neu>` | Direkte Rechte übertragen (Onboarding), mit `-WhatIf` / `-Confirm` |
+| `Remove-MailboxAccess -User <UPN>` | Offboarding (Live-Prüfung, Nachweis-CSV, `-FullCheck`, `-RemoveCloudGroups`), mit `-WhatIf` / `-Confirm` |
+| `Update-MailboxAccessCache [-Full]` | Delta-Update über das Audit-Log oder Komplettaufbau (automatisch, wenn fällig) |
+| `Get-MailboxAccessCacheInfo` | Stand des Caches, letzter Vollabgleich, Vollabgleich fällig? |
+| `Export-MailboxAccessReport -Path <Ordner>` | Tenant-Gesamtreport (HTML + CSV) |
+| `Connect-MailboxAccess` | Verbindung herstellen und Cache laden (passiert sonst automatisch) |
+| `New-MailboxAccessShortcut [-StartMenu]` | Verknüpfung mit Icon auf dem Desktop bzw. im Startmenü |
+| `Set-MailboxAccessOption` / `Get-MailboxAccessOption` | `-CachePath`, `-MaxCacheAgeHours`, `-MaxFullAgeDays` für die Sitzung |
+
+Beispiele:
+
+```powershell
+Get-MailboxAccess max.mustermann@example.com | Format-Table Berechtigung, Postfach, Quelle
+'a@example.com', 'b@example.com' | Get-MailboxAccess | Export-Csv rechte.csv -NoTypeInformation -Delimiter ';'
+Remove-MailboxAccess max.mustermann@example.com -WhatIf          # Vorschau
+Remove-MailboxAccess max.mustermann@example.com -FullCheck -RemoveCloudGroups
+Copy-MailboxAccess -From vorlage@example.com -To neu@example.com
+
+# Nächtlicher Abgleich (z. B. geplante Aufgabe mit Zertifikats-Anmeldung über Connect-ExchangeOnline)
+Update-MailboxAccessCache
+```
+
+---
+
+## Offboarding und Gruppen
+
+Das Offboarding (Button **Offboarding...** bzw. `Remove-MailboxAccess`) arbeitet in diesen Schritten:
+
+1. **Live-Prüfung** – die betroffenen Postfächer werden direkt in Exchange nachgelesen, SendAs/SendOnBehalf sind ohnehin live.
+   Mit **„vollständig live prüfen“** (`-FullCheck`) werden alle Postfächer neu eingelesen – vorausgewählt, wenn ein Vollabgleich fällig ist.
+2. **Nachweis-CSV** im Ordner `%LOCALAPPDATA%\EXOMailboxAccess\Offboarding\`
+3. **Direkte Rechte entfernen** (Vollzugriff, Senden als, Senden im Auftrag, Kalender, Buchungsstellvertreter)
+4. **Gruppen**
+   - *Cloud-Gruppen* (Verteiler, E-Mail-Sicherheitsgruppen, Microsoft 365): Mitgliedschaft optional direkt entfernen
+   - *AD-synchronisierte Gruppen* (`IsDirSynced`, Hybrid mit Entra Connect): in Exchange Online **schreibgeschützt**.
+     Das Tool erzeugt `Offboarding_<Benutzer>_<Datum>_AD-Gruppen.ps1` mit den passenden `Remove-ADGroupMember`-Befehlen –
+     auf einem DC bzw. mit RSAT ausführen, danach den nächsten Sync abwarten (oder `Start-ADSyncSyncCycle -PolicyType Delta`)
+   - Verschachtelte Gruppen entfallen automatisch mit der direkten Mitgliedschaft
+5. **Verbleibender Zugriff** – Ergebnisliste nach dem Entfernen (Gruppenrechte erst nach Replikation bzw. Sync)
+
+In der Spalte **Quelle** steht, woher ein Recht kommt: `direkt`, `vererbt`, `Gruppe: <Name>`, `Gruppe: <Name> (AD)`, `Gruppe: <Name> (über <Gruppe>)`.
 
 ---
 
@@ -265,7 +338,7 @@ Statt den Cache komplett neu aufzubauen (einige Minuten), liest das Delta-Update
 | Rolle | **View-Only Audit Logs** oder **Audit Logs** – ohne Rolle ist der Button ausgegraut |
 | Verzögerung | Das Audit-Log liefert Einträge **30 min bis 24 h** verzögert → ganz frische Änderungen mit **Live prüfen** |
 | Protokoll | `%LOCALAPPDATA%\EXOMailboxAccess\delta.log` (inkl. nicht zuordenbarer Einträge) |
-| Empfehlung | Täglich Delta, gelegentlich (z. B. wöchentlich) komplett neu aufbauen |
+| Vollabgleich | Delta-Updates ersetzen keinen Komplettabgleich (Audit-Log verzögert, nicht lückenlos). Ist der letzte Komplettaufbau älter als `-MaxFullAgeDays` (Standard 7 Tage), verlangt das Tool einen Vollabgleich – in GUI, Konsole und Modul |
 
 ---
 
@@ -298,7 +371,8 @@ Manuell: **Hilfe → Nach Updates suchen**. Abschalten: Parameter `-NoUpdateChec
 
 ## Bekannte Einschränkungen
 
-- **Verschachtelte Gruppen** werden nicht aufgelöst (nur direkte Mitgliedschaft in mail-aktivierten Gruppen)
+- Gruppen werden bis **5 Ebenen** tief aufgelöst; nur mail-aktivierte Gruppen (Exchange sieht keine reinen Sicherheitsgruppen ohne E-Mail)
+- **Aus dem lokalen AD synchronisierte Gruppen** sind in Exchange Online schreibgeschützt – Mitgliedschaften dort im AD ändern (das Offboarding erzeugt dafür ein Skript)
 - Kalenderrechte nur für den Standardkalender
 - Die Anmeldung erfolgt bei jedem Start neu (eigener Prozess); WAM nutzt dabei ggf. ein zwischengespeichertes Token ohne erneute MFA
 - Bei `AllSigned`-Ausführungsrichtlinie per GPO greift `-ExecutionPolicy Bypass` nicht → Skript vor dem Build signieren
@@ -356,20 +430,29 @@ Full Access, Send As, Send on Behalf, calendar permissions and room-mailbox book
 - "Who has access to mailbox X?" view, folder permissions, mail forwarding & inbox rules (external targets highlighted)
 - Group membership management (distribution, mail-enabled security, Microsoft 365 groups)
 - Tenant-wide HTML/CSV report, change log, read-only mode without write roles
-- Responsive GUI (separate STA thread), console mode (`-NoGui`), single-file EXE launcher, update notification from GitHub releases
+- Nested group resolution (up to 5 levels); groups synced from on-prem AD are flagged `(AD)` – offboarding generates a `Remove-ADGroupMember` script for them, because they are read-only in Exchange Online
+- Offboarding with a live check against Exchange before removing anything, optional removal of cloud group memberships, and a "remaining access" result
+- Delta updates never replace a full sync: after `MaxFullAgeDays` (default 7) a full rebuild is required
+- Responsive GUI (separate STA thread), **PowerShell module** with pipeline-friendly commands and `-WhatIf`, EXE with icon, update notification from GitHub releases
 
 **Requirements:** Windows PowerShell 5.1, module `ExchangeOnlineManagement` v3, role *Exchange Administrator* (or *View-Only Recipients* + *Mail Recipients*); optional *View-Only Audit Logs* for delta updates.
 
 **Quick start**
 
 ```powershell
-Install-Module ExchangeOnlineManagement -Scope CurrentUser
+Install-Module MailboxAccess -Scope CurrentUser               # module (pulls in ExchangeOnlineManagement)
+New-MailboxAccessShortcut                                     # desktop shortcut with icon
+Start-MailboxAccessGui                                        # GUI
+Get-MailboxAccess john.doe@example.com                        # console / pipeline
+Remove-MailboxAccess john.doe@example.com -WhatIf             # offboarding preview
+
+# or without the module:
 .\Get-UserMailboxAccess.ps1                                   # GUI
 .\Get-UserMailboxAccess.ps1 -User john.doe@example.com -NoGui # console
 .\Build-MailboxAccessExe.ps1                                  # build MailboxAccess.exe
 ```
 
-Source code lives in `src\` and is merged into `Get-UserMailboxAccess.ps1` by `build\Merge-Source.ps1`.
+Source code lives in `src\` and is merged into `Get-UserMailboxAccess.ps1` (`build\Merge-Source.ps1`) and into the module (`build\Build-Module.ps1`) – one code base for script, EXE and module.
 CI (GitHub Actions) validates syntax, encoding and PSScriptAnalyzer rules; pushing a tag `vX.Y.Z` builds the EXE and publishes a release.
 The UI language is German.
 

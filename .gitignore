@@ -23,5 +23,9 @@ desktop.ini
 release-notes.md
 SHA256SUMS.txt
 
+# Modul-Build
+out/
+MailboxAccess-Module.zip
+
 # Archive
 *.zip

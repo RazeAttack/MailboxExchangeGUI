@@ -9,6 +9,10 @@ name: Release
 #   Variable SIGNPATH_ORGANIZATION_ID  (... -> Variables)
 #   optional SIGNPATH_PROJECT_SLUG (Standard: MailboxAccess), SIGNPATH_POLICY_SLUG (Standard: release-signing)
 # Ohne Secret wird die EXE unsigniert veröffentlicht.
+#
+# PowerShell Gallery (optional):
+#   Secret   PSGALLERY_API_KEY  (powershellgallery.com -> API Keys, Scope "Push new packages and package versions")
+# Ohne Secret wird das Modul nur als ZIP am Release angehängt.
 on:
   push:
     tags: [ 'v*' ]
@@ -23,11 +27,12 @@ jobs:
     runs-on: windows-latest
     env:
       SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      PSGALLERY_ENABLED: ${{ secrets.PSGALLERY_API_KEY != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Module installieren (ps2exe, PSScriptAnalyzer)
+      - name: Module installieren (ps2exe, PSScriptAnalyzer, ExchangeOnlineManagement)
         shell: powershell
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -35,7 +40,7 @@ jobs:
               Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
           }
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module ps2exe, PSScriptAnalyzer -Scope CurrentUser -Force
+          Install-Module ps2exe, PSScriptAnalyzer, ExchangeOnlineManagement -Scope CurrentUser -Force
 
       - name: Prüfen (inkl. Version = Tag)
         shell: powershell
@@ -91,6 +96,21 @@ jobs:
           "Status: $($Sig.Status)  Signer: $($Sig.SignerCertificate.Subject)"
           if ($Sig.Status -ne 'Valid') { throw "Signatur ungültig: $($Sig.Status) $($Sig.StatusMessage)" }
 
+      - name: Modul bauen und als ZIP packen
+        shell: powershell
+        run: |
+          .\build\Build-Module.ps1 -OutDir .\out -Test
+          Compress-Archive -Path .\out\MailboxAccess -DestinationPath .\MailboxAccess-Module.zip -Force
+
+      - name: In der PowerShell Gallery veröffentlichen
+        if: env.PSGALLERY_ENABLED == 'true'
+        shell: powershell
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          Publish-Module -Path .\out\MailboxAccess -NuGetApiKey $env:PSGALLERY_API_KEY -Repository PSGallery -Verbose
+
       - name: Release-Notes aus CHANGELOG.md
         shell: powershell
         run: |
@@ -98,7 +118,8 @@ jobs:
           $Text = [IO.File]::ReadAllText("$PWD\CHANGELOG.md", [Text.Encoding]::UTF8) -replace "`r`n", "`n"
           $M    = [regex]::Match($Text, "(?ms)^## \[$([regex]::Escape($Ver))\][^\n]*\n(.*?)(?=^## \[|\z)")
           $Notes = if ($M.Success) { $M.Groups[1].Value.Trim() } else { "Release $Ver" }
-          $Notes += "`n`n---`n**Download:** ``MailboxAccess.exe`` (Starter mit eingebettetem Skript) oder ``Get-UserMailboxAccess.ps1``."
+          $Notes += "`n`n---`n**Installation als Modul (empfohlen):** ``Install-Module MailboxAccess -Scope CurrentUser``, dann ``New-MailboxAccessShortcut`` (Desktop-Verknüpfung mit Icon) oder ``Start-MailboxAccessGui``."
+          $Notes += "`n`n**Weitere Downloads:** ``MailboxAccess.exe`` (Programm mit Icon, eingebettetes Skript), ``Get-UserMailboxAccess.ps1`` (einzelnes Skript), ``MailboxAccess-Module.zip`` (Modul zum manuellen Entpacken)."
           if ($env:SIGNPATH_ENABLED -eq 'true') {
               $Notes += "`n`nFree code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). See [Code signing policy](CODE_SIGNING_POLICY.md)."
           }
@@ -108,7 +129,7 @@ jobs:
       - name: SHA256-Prüfsummen
         shell: powershell
         run: |
-          Get-FileHash .\MailboxAccess.exe, .\Get-UserMailboxAccess.ps1 -Algorithm SHA256 |
+          Get-FileHash .\MailboxAccess.exe, .\Get-UserMailboxAccess.ps1, .\MailboxAccess-Module.zip -Algorithm SHA256 |
               ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
               Set-Content .\SHA256SUMS.txt -Encoding ASCII
           Get-Content .\SHA256SUMS.txt
@@ -119,7 +140,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create '${{ github.ref_name }}' `
-              .\MailboxAccess.exe .\Get-UserMailboxAccess.ps1 .\SHA256SUMS.txt `
+              .\MailboxAccess.exe .\Get-UserMailboxAccess.ps1 .\MailboxAccess-Module.zip .\SHA256SUMS.txt `
               --title 'MailboxAccess ${{ github.ref_name }}' `
               --notes-file .\release-notes.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

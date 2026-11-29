@@ -3,14 +3,19 @@
     Zeigt an, auf welche Exchange-Online-Postfächer ein Benutzer berechtigt ist.
 
 .DESCRIPTION
-    Version 4.0 - Berechtigungs-Cache + GUI in eigenem Thread, zusammengefasste Ansicht pro Postfach.
+    Version 5.0 - Berechtigungs-Cache + GUI in eigenem Thread, zusammengefasste Ansicht pro Postfach.
+    Auch als PowerShell-Modul 'MailboxAccess' verfügbar (Start-MailboxAccessGui, Get-MailboxAccess ...).
 
     FullAccess- und Kalenderrechte aller Postfächer werden EINMAL komplett eingelesen
     und lokal gespeichert (%LOCALAPPDATA%\EXOMailboxAccess\cache.xml).
     Danach dauert jede Benutzerabfrage nur noch wenige Sekunden.
 
     SendAs und SendOnBehalf werden immer live abgefragt.
-    Rechte über mail-aktivierte Gruppen werden mit aufgelöst (Spalte "Quelle").
+    Rechte über mail-aktivierte Gruppen werden mit aufgelöst (Spalte "Quelle"), auch verschachtelt;
+    aus dem lokalen AD synchronisierte Gruppen sind mit "(AD)" gekennzeichnet.
+
+    Vollabgleich: Delta-Updates ersetzen keinen kompletten Abgleich. Ist der letzte
+    Komplettaufbau älter als -MaxFullAgeDays (Standard 7), wird er erneut verlangt.
 
     Architektur GUI:
     - UI läuft in eigenem STA-Runspace (eigener Thread) -> Fenster bleibt immer bedienbar
@@ -29,7 +34,7 @@
     Rolle: Exchange-Administrator oder View-Only Recipients + Mail Recipients
     Delta-Update: zusätzlich Rolle 'View-Only Audit Logs' (Search-UnifiedAuditLog)
     Quellcode: src\*.ps1 - diese Datei wird mit build\Merge-Source.ps1 erzeugt
-    Verschachtelte Gruppen werden nicht aufgelöst (nur direkte Mitgliedschaft).
+    Verschachtelte Gruppen werden bis zu 5 Ebenen tief aufgelöst.
 #>
 
 param(
@@ -38,6 +43,7 @@ param(
     [switch]$IncludeCalendar,
     [switch]$RebuildCache,
     [int]$MaxCacheAgeHours = 1,
+    [int]$MaxFullAgeDays = 7,
     [string]$ExportPath,
     [string]$CachePath = (Join-Path $env:LOCALAPPDATA 'EXOMailboxAccess\cache.xml'),
     [switch]$DeltaUpdate,
@@ -46,7 +52,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$script:AppVersion = '4.0.0'
+$script:AppVersion = '5.0.0'
 $script:RepoSlug   = 'RazeAttack/MailboxExchangeGUI'
 
 # Unbehandelte Fehler sichtbar machen (die EXE startet PowerShell versteckt)

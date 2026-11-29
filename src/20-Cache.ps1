@@ -272,11 +272,14 @@ function Get-CacheInfo {
     $CalText = if ($script:Cache.HasCalendar) { 'mit Kalender' } else { 'ohne Kalender' }
     $FailCount = @($script:Cache.Failed | Where-Object { $_ }).Count
     $FailText  = if ($FailCount -gt 0) { " - ACHTUNG: $FailCount Postfächer fehlgeschlagen (siehe cache_fehler.log)" } else { '' }
+    $FullAge   = (Get-Date) - [datetime]$script:Cache.Created
+    $FullText  = if ($FullAge.TotalDays -ge 1) { 'vor {0:N0} Tagen' -f [Math]::Floor($FullAge.TotalDays) } else { 'heute' }
     $DeltaText = ''
     if ($script:Cache.PSObject.Properties['LastDelta'] -and $script:Cache.LastDelta) {
         $DeltaText = ", Delta $(([datetime]$script:Cache.LastDelta).ToString('dd.MM. HH:mm'))"
     }
-    return "Cache: $(@($script:Cache.Mailboxes).Count) Postfächer, $CalText, Aufbau $(([datetime]$script:Cache.Created).ToString('dd.MM. HH:mm'))$DeltaText (vor $AgeText)$FailText"
+    $DueText = if (Test-FullSyncDue) { ' - VOLLABGLEICH FÄLLIG' } else { '' }
+    return "Cache: $(@($script:Cache.Mailboxes).Count) Postfächer, $CalText, Vollabgleich $(([datetime]$script:Cache.Created).ToString('dd.MM. HH:mm')) ($FullText)$DeltaText, Stand vor $AgeText$DueText$FailText"
 }
 
 function Get-MailboxPickList {
@@ -295,9 +298,24 @@ function Test-CacheHasRooms {
     return [bool]($script:Cache -and $script:Cache.PSObject.Properties['HasRooms'] -and $script:Cache.HasRooms)
 }
 
+function Get-MaxFullAgeDays {
+    # Standard 7 Tage; im Skript per -MaxFullAgeDays, im Modul per Set-MailboxAccessOption
+    $V = Get-Variable -Name MaxFullAgeDays -ValueOnly -ErrorAction SilentlyContinue
+    if ($V -and [int]$V -gt 0) { return [int]$V }
+    return 7
+}
+
+function Test-FullSyncDue {
+    # Delta-Updates beruhen auf dem Audit-Log (verzögert, nicht lückenlos) und ersetzen
+    # keinen Komplettabgleich. Created = Zeitpunkt des letzten Komplettaufbaus.
+    if (-not $script:Cache) { return $true }
+    return (((Get-Date) - [datetime]$script:Cache.Created).TotalDays -ge (Get-MaxFullAgeDays))
+}
+
 function Test-CacheStale {
     if (-not $script:Cache) { return $true }
     if (-not (Test-CacheHasRooms)) { return $true }
+    if (Test-FullSyncDue) { return $true }
     return (((Get-Date) - (Get-CacheTimestamp)).TotalHours -gt $MaxCacheAgeHours)
 }
 

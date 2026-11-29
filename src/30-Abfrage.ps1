@@ -12,7 +12,65 @@ function New-AccessEntry {
     }
 }
 
-function Get-MailboxAccess {
+function Get-RecipientGroups {
+    # Gruppen, in denen das Objekt mit diesem DN direkt Mitglied ist (inkl. IsDirSynced, falls verfügbar)
+    param([Parameter(Mandatory)][string]$Dn)
+    $Esc   = $Dn -replace "'", "''"
+    $Props = @('Alias', 'DisplayName', 'Name', 'DistinguishedName', 'ExternalDirectoryObjectId', 'RecipientTypeDetails')
+    if (-not $script:NoDirSyncProp) {
+        try {
+            return @(Get-EXORecipient -ResultSize Unlimited -Filter "Members -eq '$Esc'" -Properties ($Props + 'IsDirSynced') -ErrorAction Stop)
+        } catch {
+            $script:NoDirSyncProp = $true
+        }
+    }
+    return @(Get-EXORecipient -ResultSize Unlimited -Filter "Members -eq '$Esc'" -Properties $Props -ErrorAction SilentlyContinue)
+}
+
+function Get-UserGroupTree {
+    <#
+        Alle Gruppen eines Benutzers, verschachtelt bis MaxDepth Ebenen (Schutz vor Zyklen).
+        Depth 1 = direkte Mitgliedschaft. Label z. B. "GRP-Vertrieb (AD, über GRP-Team)".
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Dn,
+        [int]$MaxDepth = 5
+    )
+    $Result  = [System.Collections.Generic.List[object]]::new()
+    $Visited = New-KeySet @($Dn)
+    $Queue   = [System.Collections.Generic.Queue[object]]::new()
+    $Queue.Enqueue([PSCustomObject]@{ Dn = $Dn; Depth = 0; Path = '' })
+    while ($Queue.Count -gt 0) {
+        $Cur = $Queue.Dequeue()
+        if ($Cur.Depth -ge $MaxDepth) { continue }
+        foreach ($G in @(Get-RecipientGroups -Dn $Cur.Dn)) {
+            $GDn = [string]$G.DistinguishedName
+            if (-not $GDn -or -not $Visited.Add($GDn)) { continue }
+            $IsAd = [bool]($G.PSObject.Properties['IsDirSynced'] -and $G.IsDirSynced)
+            $Name = [string]$G.DisplayName
+            $Tags = @()
+            if ($IsAd)     { $Tags += 'AD' }
+            if ($Cur.Path) { $Tags += "über $($Cur.Path)" }
+            $Label = if ($Tags.Count) { "$Name ($($Tags -join ', '))" } else { $Name }
+            $Item  = [PSCustomObject]@{
+                Group       = $G
+                Name        = $Name
+                Address     = [string]$G.PrimarySmtpAddress
+                Dn          = $GDn
+                Type        = [string]$G.RecipientTypeDetails
+                IsDirSynced = $IsAd
+                Depth       = $Cur.Depth + 1
+                Parent      = $Cur.Path
+                Label       = $Label
+            }
+            $Result.Add($Item)
+            $Queue.Enqueue([PSCustomObject]@{ Dn = $GDn; Depth = $Cur.Depth + 1; Path = $Name })
+        }
+    }
+    return $Result.ToArray()
+}
+
+function Find-UserMailboxAccess {
     param(
         [Parameter(Mandatory)][string]$User,
         [scriptblock]$OnProgress = $script:DefaultProgress
@@ -30,16 +88,17 @@ function Get-MailboxAccess {
         if ($Upn) { [void]$UserKeys.Add($Upn) }
     } catch { }
 
-    # --- Gruppen (direkte Mitgliedschaft) ---
-    & $OnProgress 'Abfrage' 'Gruppenmitgliedschaften...' 25
-    $DnEsc  = $R.DistinguishedName -replace "'", "''"
-    $Groups = @(Get-EXORecipient -ResultSize Unlimited -Filter "Members -eq '$DnEsc'" `
-                -Properties Alias, DisplayName, Name, DistinguishedName, ExternalDirectoryObjectId -ErrorAction SilentlyContinue)
+    # --- Gruppen (verschachtelt, mit AD-Kennzeichnung) ---
+    & $OnProgress 'Abfrage' 'Gruppenmitgliedschaften (inkl. verschachtelt)...' 25
+    $Tree = @(Get-UserGroupTree -Dn ([string]$R.DistinguishedName))
+    $script:LastGroupInfo = $Tree
+    $script:LastUserInfo  = [PSCustomObject]@{ User = $User; Upn = [string]$Upn; Smtp = $OwnAddr; Name = [string]$R.DisplayName }
 
     $GroupKeyMap = @{}
-    foreach ($G in $Groups) {
+    foreach ($T in $Tree) {
+        $G = $T.Group
         foreach ($K in (New-KeySet @($G.PrimarySmtpAddress, $G.Name, $G.Alias, $G.DisplayName, $G.Identity, $G.ExternalDirectoryObjectId))) {
-            if (-not $GroupKeyMap.ContainsKey($K)) { $GroupKeyMap[$K] = [string]$G.DisplayName }
+            if (-not $GroupKeyMap.ContainsKey($K)) { $GroupKeyMap[$K] = $T.Label }
         }
     }
 
@@ -74,9 +133,10 @@ function Get-MailboxAccess {
     # -Trustee akzeptiert nur Identity / ExternalDirectoryObjectId (GUID) / UPN -> GUID bevorzugen
     $UserTrusteeId = if ($R.ExternalDirectoryObjectId) { [string]$R.ExternalDirectoryObjectId } elseif ($Upn) { $Upn } else { $OwnAddr }
     $Trustees = @([PSCustomObject]@{ Id = $UserTrusteeId; Dn = $R.DistinguishedName; Via = 'direkt'; IsGroup = $false })
-    foreach ($G in $Groups) {
+    foreach ($T in $Tree) {
+        $G   = $T.Group
         $GId = if ($G.ExternalDirectoryObjectId) { [string]$G.ExternalDirectoryObjectId } else { [string]$G.Identity }
-        $Trustees += [PSCustomObject]@{ Id = $GId; Dn = $G.DistinguishedName; Via = "Gruppe: $($G.DisplayName)"; IsGroup = $true }
+        $Trustees += [PSCustomObject]@{ Id = $GId; Dn = $G.DistinguishedName; Via = "Gruppe: $($T.Label)"; IsGroup = $true }
     }
 
     # --- 2. SendAs (live) ---
@@ -129,12 +189,13 @@ function Get-MailboxAccess {
     }
 
     # --- 5. Buchungsstellvertreter Raum/Gerät (aus Cache) ---
-    $DnSet = New-KeySet @($R.DistinguishedName)
-    foreach ($G in $Groups) { if ($G.DistinguishedName) { [void]$DnSet.Add([string]$G.DistinguishedName) } }
+    $DnSet  = New-KeySet @($R.DistinguishedName)
+    $DnName = @{}
+    foreach ($T in $Tree) { if ($T.Dn) { [void]$DnSet.Add($T.Dn); $DnName[$T.Dn] = $T.Label } }
     foreach ($E in @($script:Cache.RoomDelegates | Where-Object { $_ })) {
         $Via = Get-Via $E.Delegate
         if (-not $Via -and $E.DelegateDn -and $DnSet.Contains([string]$E.DelegateDn)) {
-            $Via = if ($E.DelegateDn -eq $R.DistinguishedName) { 'direkt' } else { 'Gruppe' }
+            $Via = if ($E.DelegateDn -eq $R.DistinguishedName) { 'direkt' } elseif ($DnName[[string]$E.DelegateDn]) { "Gruppe: $($DnName[[string]$E.DelegateDn])" } else { 'Gruppe' }
         }
         if (-not $Via) { continue }
         $Results.Add((New-AccessEntry -Mailbox $MbLookup[$E.Mailbox] -Berechtigung 'Buchungsstellvertreter' -Rechte 'ResourceDelegates' -Quelle $Via -Fallback $E.Mailbox))

@@ -159,7 +159,9 @@ function ConvertTo-GroupItem($G) {
         'DynamicDistributionGroup'       { 'Dynamisch' }
         default                          { $T }
     }
-    [PSCustomObject]@{ Name = [string]$G.DisplayName; Address = [string]$G.PrimarySmtpAddress; Type = $T; TypeLabel = $Label }
+    $IsAd = [bool]($G.PSObject.Properties['IsDirSynced'] -and $G.IsDirSynced)
+    if ($IsAd) { $Label = "$Label (AD)" }
+    [PSCustomObject]@{ Name = [string]$G.DisplayName; Address = [string]$G.PrimarySmtpAddress; Type = $T; TypeLabel = $Label; IsDirSynced = $IsAd }
 }
 
 function Get-GroupInfo {
@@ -172,14 +174,21 @@ function Get-GroupInfo {
     $Dn = ([string]$R.DistinguishedName) -replace "'", "''"
 
     & $OnProgress 'Gruppen' 'Mitgliedschaften lesen...' 40
-    $Member = @(Get-EXORecipient -ResultSize Unlimited -Filter "Members -eq '$Dn'" -Properties DisplayName, RecipientTypeDetails -ErrorAction SilentlyContinue |
-                ForEach-Object { ConvertTo-GroupItem $_ } | Sort-Object Name)
+    $Member = @(Get-RecipientGroups -Dn ([string]$R.DistinguishedName) | ForEach-Object { ConvertTo-GroupItem $_ } | Sort-Object Name)
 
     if (-not $script:AllGroups) {
         & $OnProgress 'Gruppen' 'Alle Gruppen laden (einmalig pro Sitzung)...' -1
         $Types = @('MailUniversalDistributionGroup', 'MailUniversalSecurityGroup', 'MailNonUniversalGroup', 'GroupMailbox')
-        $script:AllGroups = @(Get-EXORecipient -ResultSize Unlimited -RecipientTypeDetails $Types -Properties DisplayName, RecipientTypeDetails -ErrorAction Stop |
-                              ForEach-Object { ConvertTo-GroupItem $_ } | Sort-Object Name)
+        $AllRaw = $null
+        if (-not $script:NoDirSyncProp) {
+            try {
+                $AllRaw = @(Get-EXORecipient -ResultSize Unlimited -RecipientTypeDetails $Types -Properties DisplayName, RecipientTypeDetails, IsDirSynced -ErrorAction Stop)
+            } catch { $script:NoDirSyncProp = $true }
+        }
+        if ($null -eq $AllRaw) {
+            $AllRaw = @(Get-EXORecipient -ResultSize Unlimited -RecipientTypeDetails $Types -Properties DisplayName, RecipientTypeDetails -ErrorAction Stop)
+        }
+        $script:AllGroups = @($AllRaw | ForEach-Object { ConvertTo-GroupItem $_ } | Sort-Object Name)
     }
     & $OnProgress 'Gruppen' "$($Member.Count) Mitgliedschaften" 100
     return [PSCustomObject]@{ User = $User; UserName = [string]$R.DisplayName; Member = $Member; All = $script:AllGroups }
@@ -216,6 +225,9 @@ function Set-GroupMembership {
         $Ok  = $true
         $Msg = if ($Op.Mode -eq 'Add') { 'hinzugefügt' } else { 'entfernt' }
         try {
+            if ($G.PSObject.Properties['IsDirSynced'] -and $G.IsDirSynced) {
+                throw 'Gruppe wird aus dem lokalen Active Directory synchronisiert - Mitgliedschaft im lokalen AD ändern (Add-/Remove-ADGroupMember), danach Entra-Connect-Sync abwarten.'
+            }
             if ($G.Type -eq 'GroupMailbox') {
                 if ($Op.Mode -eq 'Add') {
                     Add-UnifiedGroupLinks -Identity $G.Address -LinkType Members -Links $Member -Confirm:$false -ErrorAction Stop | Out-Null

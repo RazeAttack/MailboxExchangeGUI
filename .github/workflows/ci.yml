@@ -14,7 +14,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: PSScriptAnalyzer installieren
+      - name: Module installieren (PSScriptAnalyzer, ExchangeOnlineManagement für den Import-Test)
         shell: powershell
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -22,8 +22,8 @@ jobs:
               Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
           }
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          Install-Module PSScriptAnalyzer, ExchangeOnlineManagement -Scope CurrentUser -Force
 
-      - name: Quellen, Kodierung, Syntax, Analyzer
+      - name: Quellen, Kodierung, Syntax, Modul, Analyzer
         shell: powershell
         run: .\build\Test-Project.ps1 -Analyzer

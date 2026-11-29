@@ -1,5 +1,29 @@
 # Changelog
 
+## [5.0.0] – 2026-11-29
+
+### Hinzugefügt
+- **PowerShell-Modul `MailboxAccess`** (PowerShell Gallery) – gleiche Codebasis wie Skript und EXE
+  - `Start-MailboxAccessGui` startet die gewohnte Oberfläche, `New-MailboxAccessShortcut` legt eine Verknüpfung mit Icon an
+  - `Get-MailboxAccess`, `Get-MailboxAccessor`, `Copy-MailboxAccess`, `Remove-MailboxAccess`, `Update-MailboxAccessCache`,
+    `Get-MailboxAccessCacheInfo`, `Export-MailboxAccessReport`, `Connect-MailboxAccess`, `Set-/Get-MailboxAccessOption`
+  - Pipeline-fähig, Objekte statt Text, `-WhatIf` / `-Confirm` bei allen ändernden Befehlen
+- **Pflicht-Vollabgleich**: Delta-Updates ersetzen keinen Komplettaufbau mehr dauerhaft – nach `-MaxFullAgeDays` (Standard 7) wird ein Vollabgleich verlangt
+- **Verschachtelte Gruppen** bis 5 Ebenen, Quelle z. B. `Gruppe: GRP-Admin (über GRP-IT)`
+- **AD-synchronisierte Gruppen** (`IsDirSynced`) werden als `(AD)` markiert und in der Gruppenverwaltung ausgegraut
+- **Offboarding**
+  - Live-Prüfung vor dem Entfernen (betroffene Postfächer oder vollständig)
+  - Mitgliedschaft in Cloud-Gruppen optional entfernen
+  - Skript `…_AD-Gruppen.ps1` mit `Remove-ADGroupMember` für AD-Gruppen
+  - Anzeige des verbleibenden Zugriffs
+- Release enthält zusätzlich `MailboxAccess-Module.zip`; Veröffentlichung in der PowerShell Gallery über das Secret `PSGALLERY_API_KEY`
+
+### Geändert
+- Interne Abfragefunktion heißt `Find-UserMailboxAccess` (der Name `Get-MailboxAccess` gehört jetzt dem Modulbefehl)
+- Offboarding-Dialog neu: Zusammenfassung, Optionen, roter Start-Button, Abbrechen als Standard
+- Cache-Anzeige zeigt den letzten Vollabgleich und „Vollabgleich fällig“
+- CI baut und prüft zusätzlich das Modul (Manifest, Import)
+
 ## [4.0.0] – 2026-11-27
 
 ### Hinzugefügt

@@ -14,14 +14,16 @@ if ($NoGui) {
     }
     # Konsole: automatischer Neuaufbau erst ab 24 h (GUI fragt bereits ab MaxCacheAgeHours)
     $TooOld    = (-not $script:Cache) -or (((Get-Date) - (Get-CacheTimestamp)).TotalHours -gt [Math]::Max($MaxCacheAgeHours, 24))
-    $NeedBuild = $RebuildCache -or $TooOld -or (-not (Test-CacheHasRooms)) -or ($IncludeCalendar -and -not $script:Cache.HasCalendar)
+    $NeedBuild = $RebuildCache -or $TooOld -or (Test-FullSyncDue) -or (-not (Test-CacheHasRooms)) -or ($IncludeCalendar -and -not $script:Cache.HasCalendar)
     if ($NeedBuild) {
-        Write-Host "Baue Cache auf (einmalig, dauert einige Minuten)..." -ForegroundColor Yellow
-        Build-AccessCache -IncludeCalendar:$IncludeCalendar
+        $Why = if ($script:Cache -and (Test-FullSyncDue)) { "Vollabgleich fällig (älter als $(Get-MaxFullAgeDays) Tage)" } else { "einmalig" }
+        Write-Host "Baue Cache komplett auf ($Why, dauert einige Minuten)..." -ForegroundColor Yellow
+        $WithCal = [bool]($IncludeCalendar -or ($script:Cache -and $script:Cache.HasCalendar))
+        Build-AccessCache -IncludeCalendar:$WithCal
         Write-Progress -Activity 'Cache aufbauen' -Completed
     }
     if (-not $User) { $User = Read-Host "Benutzer (UPN/E-Mail)" }
-    $Res = Get-MailboxAccess -User $User
+    $Res = Find-UserMailboxAccess -User $User
     Write-Progress -Activity 'Abfrage' -Completed
     Show-AccessConsole -Results $Res -User $User
     if ($ExportPath -and $Res) {

@@ -384,7 +384,7 @@ $UiScript = {
     $Tip.SetToolTip($BtnLive,  'Vollzugriff live nachlesen: angezeigte Postfächer + alle Shared-, Raum- und Geräte-Postfächer')
     $Tip.SetToolTip($BtnRecent,     'Zuletzt abgefragte Benutzer')
     $Tip.SetToolTip($BtnMbView,     'Wer hat Zugriff auf ein bestimmtes Postfach? (auch per Doppelklick in der Liste)')
-    $Tip.SetToolTip($BtnOffboard,   'Alle direkten Rechte des abgefragten Benutzers entfernen - vorher CSV-Nachweis')
+    $Tip.SetToolTip($BtnOffboard,   'Offboarding: Live-Prüfung, alle direkten Rechte entfernen, Cloud-Gruppen optional, Skript für AD-Gruppen - mit CSV-Nachweis')
     $Tip.SetToolTip($BtnCopyRights, 'Direkte Rechte des abgefragten Benutzers auf einen anderen Benutzer übertragen (Onboarding)')
     $Tip.SetToolTip($BtnGrant, 'Dem Benutzer Vollzugriff / Senden als / Senden im Auftrag von erteilen - bei Raumpostfächern auch Kalender und Buchungsstellvertreter')
     $Tip.SetToolTip($BtnRemove, 'Markierte Postfächer: direkte Rechte des Benutzers entfernen')
@@ -1242,13 +1242,16 @@ $UiScript = {
         $User   = [string]$Sync.ResultUser
         $Removable = @('FullAccess', 'SendAs', 'SendOnBehalf', 'Kalender', 'Buchungsstellvertreter')
         $Direct = @($State.Raw | Where-Object { $_ -and $_.Quelle -eq 'direkt' -and $_.Adresse -and $Removable -contains [string]$_.Berechtigung })
-        if (-not $User -or $Direct.Count -eq 0) {
+        $DirectGroups = @($Sync.UserGroups | Where-Object { $_ -and $_.Depth -eq 1 })
+        $NestedGroups = @($Sync.UserGroups | Where-Object { $_ -and $_.Depth -gt 1 })
+        $AdGroups     = @($DirectGroups | Where-Object { $_.IsDirSynced })
+        $CloudGroups  = @($DirectGroups | Where-Object { -not $_.IsDirSynced -and $_.Type -ne 'DynamicDistributionGroup' })
+        if (-not $User -or ($Direct.Count + $DirectGroups.Count) -eq 0) {
             [void][System.Windows.Forms.MessageBox]::Show($Form, 'Bitte zuerst den ausscheidenden Benutzer abfragen.', 'Offboarding', 'OK', 'Information')
             return
         }
-        $GrpCount = @($State.Raw | Where-Object { $_ -and ([string]$_.Quelle) -like 'Gruppe*' }).Count
 
-        # Nachweis-CSV (alle Rechte inkl. Gruppen) VOR dem Entfernen
+        # Nachweis-CSV (Cache-Stand, alle Rechte inkl. Gruppen) VOR dem Entfernen
         $Dir = Join-Path $Sync.DataDir 'Offboarding'
         if (-not (Test-Path $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
         $Csv = Join-Path $Dir ("Offboarding_{0}_{1:yyyyMMdd_HHmm}.csv" -f (($User -split '@')[0]), (Get-Date))
@@ -1260,26 +1263,101 @@ $UiScript = {
             return
         }
 
-        $Items = @($Direct | Group-Object { [string]$_.Adresse } | ForEach-Object {
-            [PSCustomObject]@{
-                Adresse  = [string]$_.Group[0].Adresse
-                Postfach = [string]$_.Group[0].Postfach
-                Perms    = @($_.Group | ForEach-Object { [string]$_.Berechtigung } | Select-Object -Unique)
-            }
-        })
-        $Lines = @($Items | Select-Object -First 20 | ForEach-Object { "  $($_.Postfach): $($_.Perms -join ', ')" })
-        if ($Items.Count -gt 20) { $Lines += "  ... und $($Items.Count - 20) weitere" }
-        $GrpNote = if ($GrpCount) { "`n`nHinweis: $GrpCount Recht(e) über Gruppen bleiben bestehen - Gruppenmitgliedschaften separat entfernen." } else { '' }
+        $Items = @($Direct | Group-Object { [string]$_.Adresse })
+        $Txt = [System.Collections.Generic.List[string]]::new()
+        $Txt.Add("Datenstand: $($Sync.CacheInfo)")
+        $Txt.Add('')
+        $Txt.Add("DIREKTE RECHTE - werden entfernt ($($Direct.Count) auf $($Items.Count) Postfächern):")
+        foreach ($Gr in $Items) {
+            $P = @($Gr.Group | ForEach-Object { [string]$_.Berechtigung } | Select-Object -Unique) -join ', '
+            $Txt.Add("  $($Gr.Group[0].Postfach): $P")
+        }
+        if ($Items.Count -eq 0) { $Txt.Add('  (keine)') }
+        $Txt.Add('')
+        $Txt.Add("CLOUD-GRUPPEN ($($CloudGroups.Count)):")
+        foreach ($G in $CloudGroups) { $Txt.Add("  $($G.Name)") }
+        $Txt.Add('')
+        $Txt.Add("AD-GRUPPEN ($($AdGroups.Count)) - in Exchange Online schreibgeschützt:")
+        foreach ($G in $AdGroups) { $Txt.Add("  $($G.Name)") }
+        if ($NestedGroups.Count) {
+            $Txt.Add('')
+            $Txt.Add("VERSCHACHTELT ($($NestedGroups.Count)) - entfällt mit der übergeordneten Mitgliedschaft:")
+            foreach ($G in $NestedGroups) { $Txt.Add("  $($G.Label)") }
+        }
+        $Txt.Add('')
+        $Txt.Add('Vor dem Entfernen wird live gegen Exchange geprüft. Zusätzlich gefundene direkte Rechte werden ebenfalls entfernt.')
+        $Txt.Add("Nachweis (Cache-Stand): $Csv")
 
-        $Ans = [System.Windows.Forms.MessageBox]::Show($Form,
-            "OFFBOARDING:  $User`n`nAlle $($Direct.Count) direkten Berechtigungen auf $($Items.Count) Postfächern werden entfernt:`n`n" +
-            ($Lines -join "`n") + $GrpNote +
-            "`n`nNachweis gespeichert:`n$Csv`n`nJetzt entfernen?",
-            'Offboarding bestätigen', 'YesNo', 'Warning', [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-        if ($Ans -ne 'Yes') { return }
+        $D                 = New-Object System.Windows.Forms.Form
+        $D.Text            = "Offboarding: $User"
+        $D.Size            = New-Object System.Drawing.Size(680, 600)
+        $D.StartPosition   = 'CenterParent'
+        $D.FormBorderStyle = 'FixedDialog'
+        $D.MaximizeBox     = $false
+        $D.MinimizeBox     = $false
+        $D.Font            = $Font
+        if ($Form.Icon) { $D.Icon = $Form.Icon }
 
-        $Sync.Queue.Enqueue([PSCustomObject]@{ Type = 'Remove'; User = $User; Items = $Items; Title = "Ergebnis: Offboarding $User" })
-        $LblStatus.Text = "Offboarding $User - entferne Berechtigungen..."
+        $Tb            = New-Object System.Windows.Forms.TextBox
+        $Tb.Multiline  = $true
+        $Tb.ReadOnly   = $true
+        $Tb.ScrollBars = 'Vertical'
+        $Tb.WordWrap   = $true
+        $Tb.Location   = New-Object System.Drawing.Point(16, 16)
+        $Tb.Size       = New-Object System.Drawing.Size(632, 330)
+        $Tb.Font       = New-Object System.Drawing.Font('Consolas', 9)
+        $Tb.Text       = $Txt -join "`r`n"
+
+        $C1          = New-Object System.Windows.Forms.CheckBox
+        $C1.Text     = 'Vorher vollständig live prüfen (alle Postfächer neu einlesen - dauert einige Minuten)'
+        $C1.Location = New-Object System.Drawing.Point(16, 360)
+        $C1.AutoSize = $true
+        $C1.Checked  = [bool]$Sync.FullDue
+
+        $C2          = New-Object System.Windows.Forms.CheckBox
+        $C2.Text     = "Mitgliedschaft in $($CloudGroups.Count) Cloud-Gruppe(n) ebenfalls entfernen"
+        $C2.Location = New-Object System.Drawing.Point(16, 388)
+        $C2.AutoSize = $true
+        $C2.Checked  = $CloudGroups.Count -gt 0
+        $C2.Enabled  = $CloudGroups.Count -gt 0
+
+        $L3           = New-Object System.Windows.Forms.Label
+        $L3.Location  = New-Object System.Drawing.Point(16, 420)
+        $L3.Size      = New-Object System.Drawing.Size(632, 70)
+        $L3.ForeColor = [System.Drawing.Color]::DimGray
+        $L3.Text      = if ($AdGroups.Count) {
+                            "$($AdGroups.Count) Gruppe(n) werden aus dem lokalen Active Directory synchronisiert und lassen sich hier nicht ändern. " +
+                            "Im Offboarding-Ordner wird ein Skript mit den passenden Remove-ADGroupMember-Befehlen erzeugt (auf DC / mit RSAT ausführen, danach Sync abwarten)."
+                        } else { 'Keine AD-synchronisierten Gruppen.' }
+
+        $Ok              = New-Object System.Windows.Forms.Button
+        $Ok.Text         = 'Offboarding starten'
+        $Ok.Location     = New-Object System.Drawing.Point(388, 506)
+        $Ok.Size         = New-Object System.Drawing.Size(160, 32)
+        $Ok.BackColor    = [System.Drawing.Color]::FromArgb(180, 40, 30)
+        $Ok.ForeColor    = [System.Drawing.Color]::White
+        $Ok.FlatStyle    = 'Flat'
+        $Ok.Font         = $FontBold
+        $Ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
+
+        $No              = New-Object System.Windows.Forms.Button
+        $No.Text         = 'Abbrechen'
+        $No.Location     = New-Object System.Drawing.Point(558, 506)
+        $No.Size         = New-Object System.Drawing.Size(90, 32)
+        $No.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+
+        $D.Controls.AddRange(@($Tb, $C1, $C2, $L3, $Ok, $No))
+        $D.AcceptButton = $No
+        $D.CancelButton = $No
+
+        $Result      = $D.ShowDialog($Form)
+        $FullCheck   = [bool]$C1.Checked
+        $CloudRemove = [bool]($C2.Enabled -and $C2.Checked)
+        $D.Dispose()
+        if ($Result -ne [System.Windows.Forms.DialogResult]::OK) { return }
+
+        $Sync.Queue.Enqueue([PSCustomObject]@{ Type = 'Offboard'; User = $User; FullCheck = $FullCheck; RemoveCloudGroups = $CloudRemove; Folder = $Dir })
+        $LblStatus.Text = if ($FullCheck) { "Offboarding $User - vollständige Live-Prüfung läuft..." } else { "Offboarding $User - Live-Prüfung und Entfernen..." }
     }
 
     # ---------- Fenster: Änderungsprotokoll ----------
@@ -1605,6 +1683,7 @@ $UiScript = {
             $Li = New-Object System.Windows.Forms.ListViewItem([string]$M.Name)
             [void]$Li.SubItems.Add([string]$M.TypeLabel)
             $Li.Tag = [string]$M.Address
+            if ($M.IsDirSynced) { $Li.ForeColor = [System.Drawing.Color]::Gray }
             [void]$Lv1.Items.Add($Li)
         }
 
@@ -1655,7 +1734,7 @@ $UiScript = {
         $UpdSum = {
             $NR = $Lv1.CheckedItems.Count
             $NA = $AddSet.Count
-            $LSum.Text     = "Hinzufügen: $NA   Entfernen: $NR   (dynamische Gruppen und Gruppen ohne E-Mail sind nicht änderbar)"
+            $LSum.Text     = "Hinzufügen: $NA   Entfernen: $NR   (grau = aus lokalem AD synchronisiert, nur dort änderbar; dynamische Gruppen nicht änderbar)"
             $BtnOk.Enabled = ($NA + $NR) -gt 0
         }
         $Fill = {
@@ -1672,6 +1751,7 @@ $UiScript = {
                 [void]$Li.SubItems.Add([string]$G.TypeLabel)
                 $Li.Tag     = [string]$G.Address
                 $Li.Checked = $AddSet.Contains([string]$G.Address)
+                if ($G.IsDirSynced) { $Li.ForeColor = [System.Drawing.Color]::Gray }
                 [void]$Lv2.Items.Add($Li)
                 $Shown++
             }
@@ -1714,6 +1794,7 @@ $UiScript = {
         if (-not $Sync.HasCache -or $Sync.CacheStale) {
             $LblCache.ForeColor = [System.Drawing.Color]::DarkOrange
             if ($Sync.HasCache -and -not $Sync.CacheHasRooms) { $LblCache.Text += "  - ohne Raumpostfach-Rechte, bitte 'Cache aktualisieren'" }
+            elseif ($Sync.HasCache -and $Sync.FullDue) { $LblCache.Text += "  - letzter Vollabgleich älter als $($Sync.MaxFullAgeDays) Tage, bitte komplett neu aufbauen" }
             elseif ($Sync.HasCache) { $LblCache.Text += "  - älter als $($Sync.MaxCacheAgeHours) h, Aktualisierung empfohlen" }
         } else {
             $LblCache.ForeColor = [System.Drawing.Color]::DimGray
@@ -1723,7 +1804,7 @@ $UiScript = {
     function Request-CacheBuild {
         param([string]$Reason)
 
-        $CanDelta          = [bool]($Sync.HasCache -and $Sync.CanAudit -and $Sync.CacheHasRooms)
+        $CanDelta          = [bool]($Sync.HasCache -and $Sync.CanAudit -and $Sync.CacheHasRooms -and -not $Sync.FullDue)
         $D                 = New-Object System.Windows.Forms.Form
         $D.Text            = 'Cache aktualisieren'
         $D.Size            = New-Object System.Drawing.Size(560, 330)
@@ -1739,6 +1820,8 @@ $UiScript = {
         $L.Size     = New-Object System.Drawing.Size(515, 150)
         $DeltaInfo  = if ($CanDelta) {
                           "Delta-Update: liest nur Postfächer neu ein, deren Rechte laut Audit-Log geändert wurden (meist unter 1 min)."
+                      } elseif ($Sync.HasCache -and $Sync.FullDue) {
+                          "Delta-Update reicht hier nicht: Der letzte Vollabgleich ist älter als $($Sync.MaxFullAgeDays) Tage. Das Audit-Log ist verzögert und nicht lückenlos - deshalb ist ein Komplettabgleich fällig."
                       } elseif ($Sync.HasCache -and -not $Sync.CanAudit) {
                           "Delta-Update nicht möglich: Rolle 'View-Only Audit Logs' fehlt."
                       } else { '' }
@@ -2132,6 +2215,8 @@ $UiScript = {
             [void](Request-CacheBuild)
         } elseif ($Sync.CacheStale -and -not $Sync.CacheHasRooms) {
             [void](Request-CacheBuild -Reason "Der Cache enthält noch keine Raumpostfach-Rechte (Kalender, Buchungsstellvertreter).`nEinmal neu aufbauen, damit Raumpostfächer angezeigt werden.")
+        } elseif ($Sync.FullDue) {
+            [void](Request-CacheBuild -Reason "Der letzte vollständige Abgleich ist älter als $($Sync.MaxFullAgeDays) Tage.`nDelta-Updates beruhen auf dem Audit-Log und ersetzen keinen Komplettabgleich.")
         } elseif ($Sync.CacheStale) {
             [void](Request-CacheBuild -Reason "Der Cache ist älter als $($Sync.MaxCacheAgeHours) h - neu vergebene Rechte fehlen evtl.")
         }

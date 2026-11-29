@@ -120,5 +120,193 @@ function Remove-UserMailboxAccess {
     return $Report
 }
 
-#endregion
+function ConvertTo-RemoveItems {
+    # Direkte, entfernbare Rechte aus Abfrageergebnissen -> Items für Remove-UserMailboxAccess
+    param([object[]]$Entries)
+    $Removable = @('FullAccess', 'SendAs', 'SendOnBehalf', 'Kalender', 'Buchungsstellvertreter')
+    $Direct = @($Entries | Where-Object { $_ -and $_.Quelle -eq 'direkt' -and $_.Adresse -and $Removable -contains [string]$_.Berechtigung })
+    return @($Direct | Group-Object { [string]$_.Adresse } | ForEach-Object {
+        [PSCustomObject]@{
+            Adresse  = [string]$_.Group[0].Adresse
+            Postfach = [string]$_.Group[0].Postfach
+            Perms    = @($_.Group | ForEach-Object { [string]$_.Berechtigung } | Select-Object -Unique)
+        }
+    })
+}
 
+function New-AdGroupRemovalScript {
+    <#
+        Erzeugt ein Skript mit Remove-ADGroupMember-Befehlen für Gruppen, die aus dem lokalen AD
+        synchronisiert werden (in Exchange Online schreibgeschützt).
+    #>
+    param(
+        [Parameter(Mandatory)]$UserInfo,
+        [Parameter(Mandatory)][object[]]$Groups,
+        [Parameter(Mandatory)][string]$Path
+    )
+    $Id = if ($UserInfo.Upn) { [string]$UserInfo.Upn } else { [string]$UserInfo.Smtp }
+    $Id = $Id -replace "'", "''"
+    $Lines = [System.Collections.Generic.List[string]]::new()
+    $Lines.Add("# Offboarding: $($UserInfo.Name) ($Id)")
+    $Lines.Add("# Erzeugt von MailboxAccess am $((Get-Date).ToString('dd.MM.yyyy HH:mm'))")
+    $Lines.Add('#')
+    $Lines.Add('# Diese Gruppen werden aus dem lokalen Active Directory synchronisiert (Entra Connect)')
+    $Lines.Add('# und lassen sich in Exchange Online nicht ändern. Ausführen auf einem DC oder einem')
+    $Lines.Add('# Rechner mit RSAT (Modul ActiveDirectory). Danach den nächsten Sync abwarten.')
+    $Lines.Add('#Requires -Modules ActiveDirectory')
+    $Lines.Add('')
+    $Lines.Add("`$UserId = '$Id'")
+    $Lines.Add('$Groups = @(')
+    foreach ($G in $Groups) {
+        $Key  = if ($G.Address) { [string]$G.Address } else { [string]$G.Name }
+        $Line = "    '{0}'   # {1}" -f ($Key -replace "'", "''"), $G.Name
+        $Lines.Add($Line)
+    }
+    $Lines.Add(')')
+    $Lines.Add('')
+    $Lines.Add('$AdUser = Get-ADUser -Filter "UserPrincipalName -eq ''$UserId'' -or mail -eq ''$UserId''" -ErrorAction Stop')
+    $Lines.Add('if (-not $AdUser) { throw "Benutzer nicht im AD gefunden: $UserId" }')
+    $Lines.Add('foreach ($Key in $Groups) {')
+    $Lines.Add('    $G = Get-ADGroup -Filter "mail -eq ''$Key'' -or Name -eq ''$Key''" -ErrorAction SilentlyContinue | Select-Object -First 1')
+    $Lines.Add('    if (-not $G) { Write-Warning "Gruppe nicht gefunden: $Key"; continue }')
+    $Lines.Add('    Remove-ADGroupMember -Identity $G -Members $AdUser -Confirm:$false')
+    $Lines.Add('    Write-Host "Entfernt aus: $($G.Name)" -ForegroundColor Green')
+    $Lines.Add('}')
+    $Lines.Add('')
+    $Lines.Add('# Optional: Synchronisation sofort anstoßen (auf dem Entra-Connect-Server):')
+    $Lines.Add('# Start-ADSyncSyncCycle -PolicyType Delta')
+
+    $Dir = Split-Path $Path -Parent
+    if (-not (Test-Path $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
+    [System.IO.File]::WriteAllText($Path, ($Lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $true))
+    return $Path
+}
+
+function Invoke-Offboarding {
+    <#
+        Offboarding eines Benutzers:
+        1. Live-Prüfung (betroffene Postfächer oder vollständiger Abgleich)
+        2. Nachweis-CSV mit dem geprüften Stand
+        3. Alle direkten Rechte entfernen
+        4. Optional Mitgliedschaften in Cloud-Gruppen entfernen;
+           für AD-synchronisierte Gruppen ein Skript mit Remove-ADGroupMember erzeugen
+        5. Verbleibenden Zugriff ermitteln
+    #>
+    param(
+        [Parameter(Mandatory)][string]$User,
+        [switch]$FullCheck,
+        [switch]$RemoveCloudGroups,
+        [string]$Folder,
+        [string]$Admin,
+        [scriptblock]$OnProgress = $script:DefaultProgress
+    )
+    if (-not $script:Cache) { throw 'Kein Cache vorhanden. Bitte zuerst den Cache aufbauen.' }
+    $Log = [System.Collections.Generic.List[string]]::new()
+
+    # 1. Live-Prüfung
+    if ($FullCheck) {
+        Build-AccessCache -IncludeCalendar:([bool]$script:Cache.HasCalendar) -OnProgress $OnProgress
+        $Log.Add('Live-Prüfung: vollständiger Abgleich aller Postfächer durchgeführt')
+        $Pre = @(Find-UserMailboxAccess -User $User -OnProgress $OnProgress)
+    } else {
+        $Pre   = @(Find-UserMailboxAccess -User $User -OnProgress $OnProgress)
+        $Addrs = @($Pre | Where-Object { $_ -and $_.Adresse } | ForEach-Object { [string]$_.Adresse } | Select-Object -Unique)
+        if ($Addrs.Count) {
+            $Live = Update-CacheLive -Addresses $Addrs -OnProgress $OnProgress
+            $Pre  = @(Find-UserMailboxAccess -User $User -OnProgress $OnProgress)
+            $Log.Add("Live-Prüfung: $($Live.Checked) betroffene Postfächer neu gelesen")
+        }
+        $Log.Add("Letzter Vollabgleich: $(([datetime]$script:Cache.Created).ToString('dd.MM.yyyy HH:mm')) (SendAs/SendOnBehalf immer live)")
+    }
+    $Groups   = @($script:LastGroupInfo | Where-Object { $_ })
+    $UserInfo = $script:LastUserInfo
+
+    # 2. Nachweis-CSV (geprüfter Stand, vor dem Entfernen)
+    if (-not $Folder) { $Folder = Join-Path (Split-Path $CachePath -Parent) 'Offboarding' }
+    if (-not (Test-Path $Folder)) { New-Item -ItemType Directory -Path $Folder -Force | Out-Null }
+    $Stamp = '{0}_{1:yyyyMMdd_HHmm}' -f (($User -split '@')[0]), (Get-Date)
+    $Csv   = Join-Path $Folder ("Offboarding_{0}_live.csv" -f $Stamp)
+    $Pre | Select-Object Postfach, Adresse, Typ, Berechtigung, Rechte, Quelle |
+        Export-Csv -Path $Csv -NoTypeInformation -Encoding UTF8 -Delimiter ';'
+
+    # 3. Direkte Rechte entfernen
+    $Items = @(ConvertTo-RemoveItems -Entries $Pre)
+    $Rep   = @()
+    if ($Items.Count) {
+        $Rep = @(Remove-UserMailboxAccess -User $User -Items $Items -Admin $Admin -OnProgress $OnProgress)
+    }
+
+    # 4. Gruppen (nur direkte Mitgliedschaften - verschachtelte entfallen damit automatisch)
+    $Direct      = @($Groups | Where-Object { $_.Depth -eq 1 })
+    $AdGroups    = @($Direct | Where-Object { $_.IsDirSynced })
+    $CloudGroups = @($Direct | Where-Object { -not $_.IsDirSynced -and $_.Type -ne 'DynamicDistributionGroup' })
+    $GrpRep = @()
+    if ($RemoveCloudGroups -and $CloudGroups.Count) {
+        $GItems = @($CloudGroups | ForEach-Object { ConvertTo-GroupItem $_.Group })
+        $GrpRep = @(Set-GroupMembership -User $User -Remove $GItems -Admin $Admin -OnProgress $OnProgress)
+    }
+    $AdScript = $null
+    if ($AdGroups.Count -and $UserInfo) {
+        $AdScript = New-AdGroupRemovalScript -UserInfo $UserInfo -Groups $AdGroups -Path (Join-Path $Folder ("Offboarding_{0}_AD-Gruppen.ps1" -f $Stamp))
+    }
+
+    # 5. Verbleibender Zugriff
+    & $OnProgress 'Offboarding' 'Verbleibenden Zugriff prüfen...' -1
+    $Post = @(Find-UserMailboxAccess -User $User -OnProgress $OnProgress)
+    if ($Items.Count) { $Post = @(Merge-ChangeIntoResults -Results $Post -Report $Rep -Mode 'Remove' -Items $Items) }
+
+    return [PSCustomObject]@{
+        User        = $User
+        Log         = $Log.ToArray()
+        Csv         = $Csv
+        Items       = $Items
+        Report      = $Rep
+        GroupReport = $GrpRep
+        CloudGroups = $CloudGroups
+        AdGroups    = $AdGroups
+        AdScript    = $AdScript
+        Remaining   = $Post
+    }
+}
+
+function Format-OffboardReport($O) {
+    $Ok   = @($O.Report | Where-Object { $_.Ok }).Count
+    $Fail = @($O.Report).Count - $Ok
+    $T = [System.Collections.Generic.List[string]]::new()
+    $T.Add("Offboarding: $($O.User)")
+    foreach ($L in $O.Log) { $T.Add($L) }
+    $T.Add('')
+    $T.Add("Direkte Rechte entfernt: $Ok   Fehler: $Fail")
+    foreach ($E in $O.Report) {
+        if ($E.Ok) { $T.Add("  OK       $($E.Postfach) - $($E.Berechtigung)") }
+        else       { $T.Add("  FEHLER   $($E.Postfach) - $($E.Berechtigung): $($E.Meldung)") }
+    }
+    if (@($O.CloudGroups).Count) {
+        $T.Add('')
+        if (@($O.GroupReport).Count) {
+            $T.Add('Cloud-Gruppen:')
+            foreach ($G in $O.GroupReport) {
+                if ($G.Ok) { $T.Add("  OK       $($G.Gruppe) - entfernt") } else { $T.Add("  FEHLER   $($G.Gruppe): $($G.Meldung)") }
+            }
+        } else {
+            $T.Add("Cloud-Gruppen (nicht geändert): $((@($O.CloudGroups) | ForEach-Object { $_.Name }) -join ', ')")
+        }
+    }
+    if (@($O.AdGroups).Count) {
+        $T.Add('')
+        $T.Add('AD-Gruppen (in Exchange Online schreibgeschützt, im lokalen AD entfernen):')
+        foreach ($G in $O.AdGroups) { $T.Add("  $($G.Name)") }
+        $T.Add("  Skript: $($O.AdScript)")
+    }
+    $Rest = @($O.Remaining | Where-Object { $_ })
+    $T.Add('')
+    $T.Add("Verbleibender Zugriff: $($Rest.Count)")
+    foreach ($E in ($Rest | Select-Object -First 40)) { $T.Add("  $($E.Berechtigung)  $($E.Postfach)  [$($E.Quelle)]") }
+    if ($Rest.Count -gt 40) { $T.Add("  ... und $($Rest.Count - 40) weitere") }
+    $T.Add('')
+    $T.Add('Hinweis: Gruppenänderungen wirken erst nach der Replikation (einige Minuten), AD-Gruppen erst nach Ausführen des Skripts und dem nächsten Entra-Connect-Sync.')
+    $T.Add("Nachweis: $($O.Csv)")
+    return ($T -join "`n")
+}
+
+#endregion
