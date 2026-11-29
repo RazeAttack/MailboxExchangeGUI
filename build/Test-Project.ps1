@@ -80,7 +80,7 @@ if ($Analyzer) {
         Write-Result $false 'PSScriptAnalyzer ist nicht installiert (Install-Module PSScriptAnalyzer -Scope CurrentUser)'
     } else {
         Import-Module PSScriptAnalyzer
-        $Targets = @($Main, (Join-Path $Root 'Build-MailboxAccessExe.ps1')) +
+        $Targets = @($Main, (Join-Path $Root 'Build-MailboxAccessExe.ps1'), (Join-Path $Root 'Setup-MailboxAccess.ps1')) +
                    @(Get-ChildItem (Join-Path $Root 'build') -Filter '*.ps1' | ForEach-Object FullName) +
                    @(Get-ChildItem (Join-Path $Root 'src\module') -Filter '*.ps1' | ForEach-Object FullName)
         foreach ($T in $Targets) {
