@@ -1,4 +1,4 @@
-# Changelog
+﻿# Changelog
 
 ## [5.0.1] – 2026-11-29
 
@@ -8,7 +8,7 @@
 - `ExchangeOnlineManagement` wird nicht mehr beim `Import-Module MailboxAccess` geladen (kein `RequiredModules`),
   sondern erst beim Verbinden. `Import-Module MailboxAccess` dauert dadurch unter 1 s.
 - Fehlt `ExchangeOnlineManagement`, bietet die GUI die Installation an (`-Scope CurrentUser`)
-- **Setup** `Setup-MailboxAccess.ps1`: grafischer Installer – baut die EXE lokal, fragt nach Installationsordner und Verknüpfungen (Desktop, Startmenü, eigener Ordner), Eintrag unter „Apps & Features“ mit Deinstallation
+- **Setup** `Setup-MailboxAccess.ps1`: grafischer Installer – baut die EXE lokal, fragt nach Installationsordner und Verknüpfungen (Desktop, Startmenü, eigener Ordner), Eintrag unter „Apps & Features“ mit Deinstallation. Start per Doppelklick auf `Setup.cmd`
 - `New-MailboxAccessShortcut`: Verknüpfung startet minimiert – kein sichtbares Konsolenfenster mehr
 - Start-Fehler im Modul werden als Meldung angezeigt (vorher nur im Log, da die Konsole versteckt ist)
 - README: Hinweise zu EDR/Virenschutz (Sophos-„Lockdown“ bei der unsignierten EXE, langsamer Import von ExchangeOnlineManagement), Ausführungsrichtlinie `Restricted` und OneDrive-Dokumentenordnern

@@ -1,4 +1,4 @@
-# MailboxAccess – Exchange Online Postfachberechtigungen
+﻿# MailboxAccess – Exchange Online Postfachberechtigungen
 
 [![CI](https://github.com/RazeAttack/MailboxExchangeGUI/actions/workflows/ci.yml/badge.svg)](https://github.com/RazeAttack/MailboxExchangeGUI/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/RazeAttack/MailboxExchangeGUI)](https://github.com/RazeAttack/MailboxExchangeGUI/releases/latest)
@@ -37,7 +37,7 @@ Drei Wege, alle mit derselben Oberfläche:
 |---|---|---|
 | **PowerShell-Modul** (empfohlen) | `Install-Module MailboxAccess -Scope CurrentUser` | `Start-MailboxAccessGui` oder Desktop-Verknüpfung mit Icon (`New-MailboxAccessShortcut`) |
 | **Programm** (EXE mit Icon) | [Releases](https://github.com/RazeAttack/MailboxExchangeGUI/releases/latest) → `MailboxAccess.exe` | Doppelklick |
-| **Setup aus dem Quellcode** | Code → Download ZIP, entpacken, `Setup-MailboxAccess.ps1` → Rechtsklick → *Mit PowerShell ausführen* | Baut die EXE lokal, fragt nach Installationsordner und Verknüpfungen (Desktop, Startmenü, eigener Ordner) |
+| **Setup aus dem Quellcode** | Code → Download ZIP, entpacken, **`Setup.cmd` doppelklicken** | Baut die EXE lokal, fragt nach Installationsordner und Verknüpfungen (Desktop, Startmenü, eigener Ordner) |
 | **Einzelnes Skript** | [Releases](https://github.com/RazeAttack/MailboxExchangeGUI/releases/latest) → `Get-UserMailboxAccess.ps1` | `.\Get-UserMailboxAccess.ps1` |
 
 Prüfsummen in `SHA256SUMS.txt`. Ohne PowerShell Gallery: `MailboxAccess-Module.zip` aus dem Release nach
@@ -57,6 +57,7 @@ Rollen, Ablauf, Datenschutz und Deinstallation: **[Code signing policy](CODE_SIG
 MailboxAccess/
 ├── Get-UserMailboxAccess.ps1    # Hauptskript (GUI + Konsole) – wird aus src\ zusammengesetzt
 ├── Build-MailboxAccessExe.ps1   # Baut MailboxAccess.exe (Starter mit eingebettetem Skript)
+├── Setup.cmd                    # Doppelklick startet das Setup
 ├── Setup-MailboxAccess.ps1      # Grafisches Setup: EXE bauen, installieren, Verknüpfungen, Deinstallation
 ├── src/                         # Quellcode, aufgeteilt nach Bereichen (eine Codebasis für Skript, EXE und Modul)
 │   ├── 00-Header.ps1            #   Hilfe, Parameter, Diagnose, Modulprüfung
@@ -221,7 +222,7 @@ Ausgabe gruppiert und farbig nach Berechtigungsart, mit Zusammenfassung.
 
 ## Setup (EXE lokal bauen und installieren)
 
-`Setup-MailboxAccess.ps1` im entpackten Repo-Ordner → Rechtsklick → **Mit PowerShell ausführen**:
+Im entpackten Repo-Ordner **`Setup.cmd` doppelklicken** (startet `Setup-MailboxAccess.ps1` ohne Konsolenfenster, auch bei Ausführungsrichtlinie `Restricted`):
 
 | Schritt | |
 |---|---|

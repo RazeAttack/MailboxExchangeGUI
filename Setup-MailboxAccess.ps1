@@ -46,9 +46,12 @@ try {
         Add-Type -Namespace SetupMbx -Name Win -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 [DllImport("user32.dll")]   public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+[DllImport("user32.dll")]   public static extern bool IsWindowVisible(IntPtr hWnd);
 '@
     }
     $ConsoleHwnd = [SetupMbx.Win]::GetConsoleWindow()
+    # Über Setup.cmd gestartet (-WindowStyle Hidden) ist die Konsole schon unsichtbar - dann am Ende nicht einblenden
+    if ($ConsoleHwnd -ne [IntPtr]::Zero -and -not [SetupMbx.Win]::IsWindowVisible($ConsoleHwnd)) { $ConsoleHwnd = [IntPtr]::Zero }
     if ($ConsoleHwnd -ne [IntPtr]::Zero) { [void][SetupMbx.Win]::ShowWindow($ConsoleHwnd, 0) }
 } catch { }
 

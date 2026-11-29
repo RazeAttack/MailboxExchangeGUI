@@ -3,6 +3,7 @@
 *.psm1  text eol=crlf
 *.psd1  text eol=crlf
 *.md    text eol=crlf
+*.cmd   text eol=crlf
 *.yml   text eol=lf
 *.ico   binary
 *.png   binary
