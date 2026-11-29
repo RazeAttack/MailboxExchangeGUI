@@ -94,11 +94,18 @@ function Start-MailboxAccessGui {
     $CachePath        = $script:CachePath
     $MaxCacheAgeHours = $script:MaxCacheAgeHours
     $MaxFullAgeDays   = $script:MaxFullAgeDays
+    Show-StartSplash -Text 'Lade Exchange-Online-Modul (kann einige Sekunden dauern)...'
     try {
+        if (-not (Initialize-ExoModule -Gui)) { Close-StartSplash; return }
+        Update-StartSplash 'Verbinde mit Exchange Online (ggf. Anmeldefenster beachten)...'
         $ConnInfo = Connect-EXOIfNeeded
+        Update-StartSplash 'Lade Cache...'
         Import-AccessCache
+        Update-StartSplash 'Starte Oberfläche...'
     } catch {
+        Close-StartSplash
         Write-DiagLog 'start_fehler.log' $_.Exception.Message
+        Show-DiagError "Start fehlgeschlagen:`n`n$($_.Exception.Message)`n`nLog: $script:DiagDir\start_fehler.log"
         throw
     }
 
@@ -155,7 +162,8 @@ $Manifest = @{
     Description          = 'Exchange Online mailbox permissions: which mailboxes can a user access (FullAccess, SendAs, SendOnBehalf, calendar, room booking delegates) - reverse lookup, grant, copy, offboarding. WinForms GUI and console commands. German UI.'
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
-    RequiredModules      = @('ExchangeOnlineManagement')
+    # Bewusst kein RequiredModules: das würde ExchangeOnlineManagement (5-20 s) schon beim Import laden.
+    # Das Modul wird erst beim Verbinden geladen bzw. beim ersten GUI-Start zur Installation angeboten.
     FunctionsToExport    = $Public
     CmdletsToExport      = @()
     VariablesToExport    = @()
@@ -181,14 +189,12 @@ if ($Test) {
     if ($Missing.Count) { throw "Im Manifest fehlen: $($Missing -join ', ')" }
     Write-Host "[OK]     Manifest gültig: $($Info.Name) $($Info.Version), $($Info.ExportedFunctions.Count) Befehle" -ForegroundColor Green
 
-    if (Get-Module ExchangeOnlineManagement -ListAvailable) {
-        $Mod = Import-Module $Psd -Force -PassThru
-        $Cmds = @(Get-Command -Module MailboxAccess)
-        Remove-Module MailboxAccess -Force
-        $Missing = @($Public | Where-Object { $Cmds.Name -notcontains $_ })
-        if ($Missing.Count) { throw "Nach dem Import fehlen: $($Missing -join ', ')" }
-        Write-Host "[OK]     Import erfolgreich: $($Cmds.Count) Befehle ($($Mod.Version))" -ForegroundColor Green
-    } else {
-        Write-Host '[--]     Import-Test übersprungen (ExchangeOnlineManagement nicht installiert)' -ForegroundColor Yellow
-    }
+    $Sw   = [System.Diagnostics.Stopwatch]::StartNew()
+    $Mod  = Import-Module $Psd -Force -PassThru
+    $Ms   = $Sw.ElapsedMilliseconds
+    $Cmds = @(Get-Command -Module MailboxAccess)
+    Remove-Module MailboxAccess -Force
+    $Missing = @($Public | Where-Object { $Cmds.Name -notcontains $_ })
+    if ($Missing.Count) { throw "Nach dem Import fehlen: $($Missing -join ', ')" }
+    Write-Host "[OK]     Import erfolgreich: $($Cmds.Count) Befehle ($($Mod.Version)) in $Ms ms" -ForegroundColor Green
 }

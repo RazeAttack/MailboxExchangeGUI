@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.0.1] – 2026-11-29
+
+### Geändert
+- **Startfenster**: erscheint sofort beim Start (Skript, EXE, Modul) und zeigt den Fortschritt mit Sekundenzähler –
+  Exchange-Modul laden, Anmeldung, Cache. Vorher war bis zu 20 s nichts zu sehen.
+- `ExchangeOnlineManagement` wird nicht mehr beim `Import-Module MailboxAccess` geladen (kein `RequiredModules`),
+  sondern erst beim Verbinden. `Import-Module MailboxAccess` dauert dadurch unter 1 s.
+- Fehlt `ExchangeOnlineManagement`, bietet die GUI die Installation an (`-Scope CurrentUser`)
+- `New-MailboxAccessShortcut`: Verknüpfung startet minimiert – kein sichtbares Konsolenfenster mehr
+- Start-Fehler im Modul werden als Meldung angezeigt (vorher nur im Log, da die Konsole versteckt ist)
+- README: Hinweise zu EDR/Virenschutz (Sophos-„Lockdown“ bei der unsignierten EXE, langsamer Import von ExchangeOnlineManagement), Ausführungsrichtlinie `Restricted` und OneDrive-Dokumentenordnern
+
 ## [5.0.0] – 2026-11-29
 
 ### Hinzugefügt

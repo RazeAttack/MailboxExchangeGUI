@@ -52,7 +52,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$script:AppVersion = '5.0.0'
+$script:AppVersion = '5.0.1'
 $script:RepoSlug   = 'RazeAttack/MailboxExchangeGUI'
 
 # Unbehandelte Fehler sichtbar machen (die EXE startet PowerShell versteckt)
@@ -80,18 +80,5 @@ trap {
 [System.Net.ServicePointManager]::SecurityProtocol =
     [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
-# Modulprüfung (statt #Requires - kompatibel mit PS2EXE)
-if (-not (Get-Module ExchangeOnlineManagement -ListAvailable)) {
-    $Msg = "Das PowerShell-Modul 'ExchangeOnlineManagement' ist nicht installiert.`n`n" +
-           "Installation (Windows PowerShell 5.1):`n" +
-           "Install-Module ExchangeOnlineManagement -Scope CurrentUser"
-    if ($NoGui) {
-        Write-Error $Msg
-    } else {
-        Add-Type -AssemblyName System.Windows.Forms
-        [void][System.Windows.Forms.MessageBox]::Show($Msg, 'Modul fehlt', 'OK', 'Error')
-    }
-    exit 1
-}
-Import-Module ExchangeOnlineManagement -ErrorAction Stop
+# ExchangeOnlineManagement wird erst in 90-Start geladen (Initialize-ExoModule) - vorher erscheint das Startfenster
 

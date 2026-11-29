@@ -54,6 +54,7 @@ $Sync = [hashtable]::Synchronized(@{
     UpdateScript     = $script:UpdateCheckScript.ToString()
     Update           = $null
     UpdateVersion    = 0
+    Splash           = $script:SplashSync
 })
 
 # Fortschritt aus dem Arbeits-Thread an die GUI melden (+ Abbruch prüfen)

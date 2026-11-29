@@ -2207,6 +2207,7 @@ $UiScript = {
     })
 
     $Form.add_Shown({
+        if ($Sync.Splash) { $Sync.Splash.Close = $true }   # Startfenster schließen
         $Form.Activate()
         Update-CacheLabel
         $Timer.Start()

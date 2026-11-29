@@ -3,6 +3,9 @@
 function Initialize-MailboxAccessSession {
     # Verbindung herstellen (falls nötig) und Cache laden
     param([switch]$RequireCache)
+    if (-not (Initialize-ExoModule)) {
+        throw "Das Modul 'ExchangeOnlineManagement' fehlt: Install-Module ExchangeOnlineManagement -Scope CurrentUser"
+    }
     $null = Connect-EXOIfNeeded
     if (-not $script:Cache) { Import-AccessCache }
     if ($RequireCache -and -not $script:Cache) {
@@ -57,6 +60,9 @@ function Connect-MailboxAccess {
     #>
     [CmdletBinding()]
     param()
+    if (-not (Initialize-ExoModule)) {
+        throw "Das Modul 'ExchangeOnlineManagement' fehlt: Install-Module ExchangeOnlineManagement -Scope CurrentUser"
+    }
     $null = Connect-EXOIfNeeded
     Import-AccessCache
     Get-MailboxAccessCacheInfo
@@ -335,6 +341,7 @@ function New-MailboxAccessShortcut {
         $Lnk.TargetPath       = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $Lnk.Arguments        = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Import-Module MailboxAccess; Start-MailboxAccessGui"'
         $Lnk.WorkingDirectory = [Environment]::GetFolderPath('MyDocuments')
+        $Lnk.WindowStyle      = 7   # minimiert - die Konsole blitzt nicht mehr sichtbar auf
         $Lnk.Description      = 'MailboxAccess - Exchange-Online-Postfachrechte'
         if (Test-Path $Icon) { $Lnk.IconLocation = "$Icon,0" }
         $Lnk.Save()

@@ -1,7 +1,17 @@
 ﻿#region ===== Start =====
 
-$ConnInfo = Connect-EXOIfNeeded
-Import-AccessCache
+if (-not $NoGui) { Show-StartSplash -Text 'Lade Exchange-Online-Modul (kann einige Sekunden dauern)...' }
+try {
+    if (-not (Initialize-ExoModule -Gui:(-not $NoGui))) { Close-StartSplash; exit 1 }
+    Update-StartSplash 'Verbinde mit Exchange Online (ggf. Anmeldefenster beachten)...'
+    $ConnInfo = Connect-EXOIfNeeded
+    Update-StartSplash 'Lade Cache...'
+    Import-AccessCache
+    Update-StartSplash 'Starte Oberfläche...'
+} catch {
+    Close-StartSplash
+    throw
+}
 
 if ($NoGui) {
     # Konsole: optional Delta-Update über das Audit-Log

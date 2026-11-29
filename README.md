@@ -59,6 +59,7 @@ MailboxAccess/
 ├── src/                         # Quellcode, aufgeteilt nach Bereichen (eine Codebasis für Skript, EXE und Modul)
 │   ├── 00-Header.ps1            #   Hilfe, Parameter, Diagnose, Modulprüfung
 │   ├── 10-Allgemein.ps1         #   Verbindung, Hilfsfunktionen
+│   ├── 12-Startfenster.ps1      #   Startfenster, Exchange-Modul laden/installieren
 │   ├── 20-Cache.ps1             #   Cache aufbauen / laden / live prüfen
 │   ├── 21-DeltaUpdate.ps1       #   Delta-Update über das Audit-Log
 │   ├── 22-UpdateCheck.ps1       #   Update-Prüfung (GitHub-Release)
@@ -270,7 +271,7 @@ git push origin v5.0.0
 ## PowerShell-Modul
 
 ```powershell
-Install-Module MailboxAccess -Scope CurrentUser     # installiert ExchangeOnlineManagement automatisch mit
+Install-Module MailboxAccess -Scope CurrentUser     # ExchangeOnlineManagement wird beim ersten Start angeboten, falls es fehlt
 New-MailboxAccessShortcut                          # Desktop-Verknüpfung mit Icon (startet ohne Konsolenfenster)
 Start-MailboxAccessGui                             # Oberfläche direkt starten
 ```
@@ -389,6 +390,10 @@ Manuell: **Hilfe → Nach Updates suchen**. Abschalten: Parameter `-NoUpdateChec
 | Skript wird blockiert | `Unblock-File .\Get-UserMailboxAccess.ps1` |
 | `Modul fehlt` | `ExchangeOnlineManagement` für Windows PowerShell 5.1 installieren (siehe Voraussetzungen) |
 | Defender blockiert die EXE | EXE mit Code-Signing-Zertifikat signieren (siehe unten) |
+| Sophos / EDR meldet „Lockdown“ oder „schädliches Verhalten“ bei der EXE | Die EXE ist ein ps2exe-Starter, der PowerShell-Code ausführt – dieses Muster lösen Verhaltenserkennungen aus, besonders bei neuen, unsignierten Versionen. Echtheit prüfen (`Get-FileHash` gegen `SHA256SUMS.txt`), in Firmenumgebungen das **Modul** verwenden (`Install-Module MailboxAccess`, `New-MailboxAccessShortcut`) |
+| Start dauert 10–20 s | Fast die ganze Zeit entfällt auf `Import-Module ExchangeOnlineManagement` (Microsoft-Modul, ~40 DLLs). Häufigste Ursache ist der Virenscanner/EDR, der die DLLs beim Laden prüft. Messen: `Measure-Command { Import-Module ExchangeOnlineManagement }`. Abhilfe: Scan-Ausnahme für `C:\Program Files\WindowsPowerShell\Modules\ExchangeOnlineManagement` (nur nach eurer Sicherheitsrichtlinie). Ab 5.0.1 zeigt ein Startfenster den Fortschritt |
+| `Install-Module` / `Import-Module`: „Ausführung von Skripts ist deaktiviert“ | Ausführungsrichtlinie `Restricted` (Windows-Standard). Für die Sitzung: `Set-ExecutionPolicy -Scope Process Bypass`, dauerhaft: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Die Desktop-Verknüpfung funktioniert auch ohne Änderung |
+| Konsolenfenster bleibt sichtbar | Verknüpfung neu anlegen: `New-MailboxAccessShortcut` (ab 5.0.1 minimiert) |
 | Delta-Update ausgegraut | Rolle **View-Only Audit Logs** fehlt – Prüfung: `Get-Command Search-UnifiedAuditLog` |
 | Delta-Update findet frische Änderung nicht | Audit-Log-Verzögerung (bis 24 h) → **Live prüfen** |
 | Kein Update-Hinweis | Proxy/Firewall blockiert `api.github.com` oder `-NoUpdateCheck` gesetzt |

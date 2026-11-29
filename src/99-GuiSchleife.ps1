@@ -36,6 +36,9 @@ if (-not $NoUpdateCheck) {
 
 # Arbeitsschleife: führt Befehle der GUI aus (hier liegt die EXO-Verbindung)
 while (-not $Sync.Closed) {
+    # Startfenster aufräumen, sobald das Hauptfenster es geschlossen hat
+    if ($script:SplashSync -and $script:SplashSync.Close) { Close-StartSplash }
+
     $Cmd = $null
     if (-not $Sync.Queue.TryDequeue([ref]$Cmd)) {
         # GUI-Thread unerwartet beendet?
@@ -267,6 +270,7 @@ if (-not $Sync.Closed) {
     Show-DiagError "Die Oberfläche wurde unerwartet beendet.`n`n$First`n`nLog: $script:DiagDir\ui_fehler.log"
 }
 $UiPs.Dispose()
+Close-StartSplash
 $UiRunspace.Close()
 $UiRunspace.Dispose()
 
